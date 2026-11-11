@@ -913,6 +913,13 @@ pub mod onvif {
         op("GetSnapshotUri", &["ProfileToken"]),
         op("GetVideoSources", &[]),
         op("GetVideoEncoderConfigurations", &[]),
+        // On-screen display overlays (e.g. the date/time stamp burned into the video).
+        op("GetOSDs", &[]),
+        op("GetOSD", &["OSDToken"]),
+        op("GetOSDOptions", &["ConfigurationToken"]),
+        op("CreateOSD", &["OSD"]),
+        op("SetOSD", &["OSD"]),
+        op("DeleteOSD", &["OSDToken"]),
     ];
 
     const MEDIA2_OPS: &[Op] = &[
@@ -1153,6 +1160,10 @@ pub mod onvif {
             }
         }
 
+        if svc.name == "media" && matches!(spec.name, "CreateOSD" | "SetOSD") {
+            check_osd(op_el, spec.name)?;
+        }
+
         let mut parts = Vec::new();
         for c in &op_el.children {
             flatten(c, &c.local, &mut parts);
@@ -1214,6 +1225,93 @@ pub mod onvif {
                         )))
                     }
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn missing_arg(m: impl Into<String>) -> Rejected {
+        reject(
+            400,
+            "s:Sender",
+            &["ter:InvalidArgVal", "ter:MissingAttr"],
+            m,
+        )
+    }
+
+    /// Child element `name` of `parent` must exist and hold one of the `allowed` values.
+    fn enum_child(
+        parent: &Element,
+        path: &str,
+        name: &str,
+        allowed: &[&str],
+    ) -> Result<String, Rejected> {
+        let Some(c) = parent.child(name) else {
+            return Err(missing_arg(format!(
+                "{path} is missing required element <{name}>"
+            )));
+        };
+        let v = c.text();
+        if allowed.contains(&v) {
+            Ok(v.to_string())
+        } else {
+            Err(reject(
+                400,
+                "s:Sender",
+                &["ter:InvalidArgVal"],
+                format!(
+                    "{path}/{name} must be one of {} (got '{v}')",
+                    allowed.join("|")
+                ),
+            ))
+        }
+    }
+
+    /// OSD overlays for CreateOSD / SetOSD, e.g. a date-and-time stamp:
+    /// Type=Text, Position/Type, and a TextString whose Type is Plain|Date|Time|DateAndTime.
+    fn check_osd(op: &Element, action: &str) -> Result<(), Rejected> {
+        let Some(osd) = op.child("OSD") else {
+            return Ok(());
+        };
+        if action == "SetOSD" && osd.attr("token").map_or(true, |t| t.trim().is_empty()) {
+            return Err(missing_arg("SetOSD: OSD is missing its 'token' attribute"));
+        }
+        if osd
+            .child("VideoSourceConfigurationToken")
+            .map_or(true, |c| c.text().is_empty())
+        {
+            return Err(missing_arg(
+                "OSD is missing required element <VideoSourceConfigurationToken>",
+            ));
+        }
+        let kind = enum_child(osd, "OSD", "Type", &["Text", "Image", "Extended"])?;
+        let Some(pos) = osd.child("Position") else {
+            return Err(missing_arg("OSD is missing required element <Position>"));
+        };
+        enum_child(
+            pos,
+            "OSD/Position",
+            "Type",
+            &[
+                "UpperLeft",
+                "UpperRight",
+                "LowerLeft",
+                "LowerRight",
+                "Custom",
+            ],
+        )?;
+        if kind == "Text" {
+            let Some(ts) = osd.child("TextString") else {
+                return Err(missing_arg("OSD of Type Text needs a <TextString> element"));
+            };
+            let t = enum_child(
+                ts,
+                "OSD/TextString",
+                "Type",
+                &["Plain", "Date", "Time", "DateAndTime"],
+            )?;
+            if t == "Plain" && ts.child("PlainText").map_or(true, |c| c.text().is_empty()) {
+                return Err(missing_arg("TextString of Type Plain needs <PlainText>"));
             }
         }
         Ok(())
@@ -1327,6 +1425,7 @@ pub mod onvif {
              <tt:PTZ><tt:XAddr>http://{h}/onvif/ptz_service</tt:XAddr></tt:PTZ>\
              </tds:Capabilities>"
             ),
+            ("media", "CreateOSD") => "<trt:OSDToken>OSD_1</trt:OSDToken>".to_string(),
             ("media", "GetProfiles") => "<trt:Profiles fixed=\"true\" token=\"Profile_1\">\
              <tt:Name>Profile_1</tt:Name></trt:Profiles>"
                 .to_string(),
@@ -1434,6 +1533,68 @@ pub mod onvif {
             .unwrap_err();
             assert!(e.reason.contains("abc"), "{}", e.reason);
             let e = run("/onvif/ptz_service", &ptz_move(r#"<tt:PanTilt x="0"/>"#)).unwrap_err();
+            assert!(e.body.contains("ter:MissingAttr"));
+        }
+
+        const MEDIA: &str = "http://www.onvif.org/ver10/media/wsdl";
+
+        fn create_osd(inner: &str) -> String {
+            env(&format!(
+                r#"<trt:CreateOSD xmlns:trt="{MEDIA}" xmlns:tt="http://www.onvif.org/ver10/schema"><trt:OSD>{inner}</trt:OSD></trt:CreateOSD>"#
+            ))
+        }
+
+        const TS_OSD: &str = r#"<tt:VideoSourceConfigurationToken>VideoSourceConfig_1</tt:VideoSourceConfigurationToken>
+        <tt:Type>Text</tt:Type><tt:Position><tt:Type>UpperLeft</tt:Type></tt:Position>
+        <tt:TextString><tt:Type>DateAndTime</tt:Type><tt:DateFormat>yyyy-MM-dd</tt:DateFormat>
+        <tt:TimeFormat>HH:mm:ss</tt:TimeFormat></tt:TextString>"#;
+
+        #[test]
+        fn timestamp_osd_on_and_off() {
+            let on = run("/onvif/media_service", &create_osd(TS_OSD)).unwrap();
+            assert_eq!(on.op, "CreateOSD");
+            assert!(
+                on.summary.contains("OSD/TextString/Type=DateAndTime"),
+                "{}",
+                on.summary
+            );
+            assert!(on.response.contains("<trt:OSDToken>"));
+
+            let off = run(
+            "/onvif/media_service",
+            &env(&format!(
+                r#"<trt:DeleteOSD xmlns:trt="{MEDIA}"><trt:OSDToken>OSD_1</trt:OSDToken></trt:DeleteOSD>"#
+            )),
+        )
+        .unwrap();
+            assert_eq!(off.op, "DeleteOSD");
+            assert!(off.summary.contains("OSDToken=OSD_1"));
+        }
+
+        #[test]
+        fn rejects_bad_osd() {
+            // wrong enum value
+            let e = run(
+                "/onvif/media_service",
+                &create_osd(&TS_OSD.replace("DateAndTime", "Sometime")),
+            )
+            .unwrap_err();
+            assert!(e.reason.contains("DateAndTime"), "{}", e.reason);
+            // Text OSD without TextString
+            let e = run(
+            "/onvif/media_service",
+            &create_osd(
+                r#"<tt:VideoSourceConfigurationToken>v</tt:VideoSourceConfigurationToken><tt:Type>Text</tt:Type><tt:Position><tt:Type>UpperLeft</tt:Type></tt:Position>"#,
+            ),
+        )
+        .unwrap_err();
+            assert!(e.body.contains("ter:MissingAttr"));
+            // DeleteOSD without a token
+            let e = run(
+                "/onvif/media_service",
+                &env(&format!(r#"<trt:DeleteOSD xmlns:trt="{MEDIA}"/>"#)),
+            )
+            .unwrap_err();
             assert!(e.body.contains("ter:MissingAttr"));
         }
 
