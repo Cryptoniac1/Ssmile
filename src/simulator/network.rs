@@ -737,7 +737,7 @@ mod http {
             return bad(431, "header line too long or truncated");
         }
         Ok(Some(
-            buf.trim_end_matches(|c| c == '\r' || c == '\n').to_string(),
+            buf.trim_end_matches(['\r', '\n']).to_string(),
         ))
     }
 
@@ -794,7 +794,7 @@ mod http {
         let content_length = req.header("content-length").map(|s| s.to_string());
         let expect_continue = req
             .header("expect")
-            .map_or(false, |v| v.eq_ignore_ascii_case("100-continue"));
+            .is_some_and(|v| v.eq_ignore_ascii_case("100-continue"));
 
         match content_length {
             Some(cl) => {
@@ -1273,12 +1273,12 @@ pub mod onvif {
         let Some(osd) = op.child("OSD") else {
             return Ok(());
         };
-        if action == "SetOSD" && osd.attr("token").map_or(true, |t| t.trim().is_empty()) {
+        if action == "SetOSD" && osd.attr("token").is_none_or(|t| t.trim().is_empty()) {
             return Err(missing_arg("SetOSD: OSD is missing its 'token' attribute"));
         }
         if osd
             .child("VideoSourceConfigurationToken")
-            .map_or(true, |c| c.text().is_empty())
+            .is_none_or(|c| c.text().is_empty())
         {
             return Err(missing_arg(
                 "OSD is missing required element <VideoSourceConfigurationToken>",
@@ -1310,7 +1310,7 @@ pub mod onvif {
                 "Type",
                 &["Plain", "Date", "Time", "DateAndTime"],
             )?;
-            if t == "Plain" && ts.child("PlainText").map_or(true, |c| c.text().is_empty()) {
+            if t == "Plain" && ts.child("PlainText").is_none_or(|c| c.text().is_empty()) {
                 return Err(missing_arg("TextString of Type Plain needs <PlainText>"));
             }
         }
