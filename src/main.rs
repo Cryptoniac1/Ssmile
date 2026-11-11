@@ -11,8 +11,9 @@ fn print_usage(name: &str, code: i32) {
     exit(code);
 }
 
-fn start_simulator(args: Vec<String>) {
+fn start_simulator(args: Vec<String>) -> i32 {
     println!("Starting camera simulator");
+    let mut code: i32 = 0;
 
     match args.get(2).map(|s| s.as_str()) {
         Some("network") => {
@@ -25,8 +26,10 @@ fn start_simulator(args: Vec<String>) {
             println!("Please specify mode of simulator");
             println!("{} simulator <mode>", args[0]);
             println!("Available modes are: network, direct");
+            code = 1;
         }
     }
+    code
 }
 
 fn main() {
@@ -37,7 +40,7 @@ fn main() {
     } 
 
     match args[1].as_str() {
-        "simulator" => start_simulator(args.clone()),
+        "simulator" => exit(start_simulator(args.clone())),
         "interpret" => unimplemented!(),
         "compile" => unimplemented!(),
         _ => {
@@ -46,4 +49,10 @@ fn main() {
         }
     }
 
+}
+
+#[test]
+fn test_invalid_simulator_function_call() {
+    let args: Vec<String> = vec!["program".to_string(), "simulator".to_string(), "unknown".to_string()];
+        assert_eq!(start_simulator(args), 1);
 }
