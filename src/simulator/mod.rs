@@ -1,4 +1,5 @@
 mod network;
+mod direct;
 
 const CHOSEN_PORT: u16 = 9000;
 
@@ -13,6 +14,7 @@ pub fn start_simulator(args: Vec<String>) -> i32 {
         },
         Some("direct") => {
             println!("Simulating as direct attached camera");
+            direct::start_direct_simulator();
         },
         _ => {
             println!("Please specify mode of simulator");
