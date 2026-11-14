@@ -3,6 +3,7 @@ use std::process::exit;
 //use std::fs::File;
 //use std::io::{self, Read};
 
+pub mod ast;
 mod simulator;
 
 fn print_usage(name: &str, code: i32) {
