@@ -24,8 +24,8 @@
 
 use std::io::{self, BufReader};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -736,9 +736,7 @@ mod http {
         if !buf.ends_with('\n') {
             return bad(431, "header line too long or truncated");
         }
-        Ok(Some(
-            buf.trim_end_matches(['\r', '\n']).to_string(),
-        ))
+        Ok(Some(buf.trim_end_matches(['\r', '\n']).to_string()))
     }
 
     pub fn read_request(r: &mut BufReader<TcpStream>) -> Result<Request, HttpError> {
@@ -1209,7 +1207,7 @@ pub mod onvif {
                     None => {
                         return Err(missing(format!(
                             "{label}/{name} is missing attribute '{a}'"
-                        )))
+                        )));
                     }
                 };
                 let lo = if label == "Position" && name == "Zoom" {
@@ -1222,7 +1220,7 @@ pub mod onvif {
                     _ => {
                         return Err(invalid(format!(
                             "{label}/{name}@{a} must be a number in [{lo}, 1] (got '{raw}')"
-                        )))
+                        )));
                     }
                 }
             }
