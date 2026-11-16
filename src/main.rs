@@ -4,6 +4,9 @@ use std::process::exit;
 //use std::io::{self, Read};
 
 pub mod ast;
+
+mod compiler;
+mod interpreter;
 mod simulator;
 
 fn print_usage(name: &str, code: i32) {
@@ -24,8 +27,14 @@ fn main() {
 
     match args[1].as_str() {
         "simulator" => exit(simulator::start_simulator(args.clone())),
-        "interpret" => unimplemented!(),
-        "compile" => unimplemented!(),
+        "interpret" => {
+            println!("running interpreter on code");
+            exit(interpreter::run_interpreter(args));
+        },
+        "compile" => {
+            println!("running compiler on code");
+            exit(compiler::run_compiler(args));
+        },
         _ => {
             println!("Error: Unsupported Command");
             print_usage(&args[0], 1);
