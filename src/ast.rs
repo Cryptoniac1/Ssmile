@@ -140,6 +140,8 @@ pub enum Config {
     Format { name_format: String },
     Date { date: String },
     Realtime { time: ClockTime },
+    IP {ip: String},
+    Port {ip: String},
 }
 
 /// `00 : 00 : 00` used by the `realtime` configuration.
