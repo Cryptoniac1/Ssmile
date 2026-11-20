@@ -1,5 +1,7 @@
 use std::env;
 use std::process::exit;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 //use std::fs::File;
 //use std::io::{self, Read};
 
@@ -17,12 +19,29 @@ fn print_usage(name: &str, code: i32) {
     exit(code);
 }
 
+fn current_time() -> u64 {
+     SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .expect("Time went backwards")
+    .as_secs()
+}
+
+static START_TIME: OnceLock<u64> = OnceLock::new();
+
+fn program_time() -> u64 {
+    let start = START_TIME.get_or_init(|| current_time());
+
+    current_time() - start
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    let _ = program_time();
 
     if args.len() < 2 {
         print_usage(&args[0], 0);
     }
+
 
     match args[1].as_str() {
         "simulator" => exit(simulator::start_simulator(args.clone())),
