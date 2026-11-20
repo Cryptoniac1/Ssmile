@@ -19,6 +19,7 @@ fn print_usage(name: &str, code: i32) {
     exit(code);
 }
 
+// Return the current unix time in seconds
 fn current_time() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -28,6 +29,7 @@ fn current_time() -> u64 {
 
 static START_TIME: OnceLock<u64> = OnceLock::new();
 
+// Return the current program running time in seconds
 fn program_time() -> u64 {
     let start = START_TIME.get_or_init(|| current_time());
 
