@@ -20,10 +20,10 @@ fn print_usage(name: &str, code: i32) {
 }
 
 fn current_time() -> u64 {
-     SystemTime::now()
-    .duration_since(UNIX_EPOCH)
-    .expect("Time went backwards")
-    .as_secs()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("Time went backwards")
+        .as_secs()
 }
 
 static START_TIME: OnceLock<u64> = OnceLock::new();
@@ -41,7 +41,6 @@ fn main() {
     if args.len() < 2 {
         print_usage(&args[0], 0);
     }
-
 
     match args[1].as_str() {
         "simulator" => exit(simulator::start_simulator(args.clone())),
