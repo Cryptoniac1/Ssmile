@@ -1,6 +1,6 @@
 //! Abstract syntax tree for the Ssmile language grammar.
-
 /// A complete Ssmile program.
+const DEFAULT_PORT: u16 = 8080;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
     pub functions: Vec<Function>,
@@ -41,7 +41,6 @@ pub enum Function {
     Wait(Time),
     Loop(Loop),
     Action(Action),
-    Config(Config),
     ScheduledAction {
         action: Action,
         at: At,
@@ -135,25 +134,110 @@ impl Camera {
 
 /// `config`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Config {
-    Save { directory: String },
-    Format { name_format: String },
-    Date { date: String },
-    Realtime { time: ClockTime },
-    IP { ip: String },
-    Port { ip: String },
+pub struct Config {
+    save_directory: String,
+    name_format: String,
+    date: String,
+    time: ClockTime,
+    ip: String,
+    port: u16,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        let timestamp = super::current_time();
+
+        // PST = UTC-8
+        let pst_timestamp = timestamp - 8 * 3600;
+
+        let days = pst_timestamp / 86400;
+        let seconds = pst_timestamp % 86400;
+
+        // Convert Unix days to calendar date
+        let (year, month, day) = unix_days_to_date(days as i64);
+
+        Self {
+            save_directory: ".".to_string(),
+            name_format: "{year:04}-{month:02}-{day:02}-{timestamp}".to_string(),
+            date: format!("{year:04}-{month:02}-{day:02}"),
+            time: ClockTime {
+                hours: (seconds / 3600) as u32,
+                minutes: ((seconds % 3600) / 60) as u32,
+                seconds: (seconds % 60) as u32,
+            },
+            ip: "127.0.0.1".to_string(),
+            port: DEFAULT_PORT,
+        }
+    }
+}
+
+// Convert days since 1970-01-01 to Gregorian calendar date.
+fn unix_days_to_date(days: i64) -> (i64, u32, u32) {
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+
+    year += if month <= 2 { 1 } else { 0 };
+
+    (year, month as u32, day as u32)
+}
+
+impl Config {
+    pub fn new(save_directory: String) -> Self {
+        Self {
+            save_directory,
+            ..Default::default()
+        }
+    }
+
+    pub fn with_name_format(mut self, name_format: String) -> Self {
+        if !name_format.is_empty() {
+            self.name_format = name_format;
+        }
+        self
+    }
+
+    pub fn with_date(mut self, date: String) -> Self {
+        if !date.is_empty() {
+            self.date = date;
+        }
+        self
+    }
+
+    pub fn with_time(mut self, time: ClockTime) -> Self {
+        self.time = time;
+        self
+    }
+
+    pub fn with_ip(mut self, ip: String) -> Self {
+        if !ip.is_empty() {
+            self.ip = ip;
+        }
+        self
+    }
+
+    pub fn with_port(mut self, port: u16) -> Self {
+        self.port = port;
+        self
+    }
 }
 
 /// `00 : 00 : 00` used by the `realtime` configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClockTime {
-    pub hours: u8,
-    pub minutes: u8,
-    pub seconds: u8,
+    pub hours: u32,
+    pub minutes: u32,
+    pub seconds: u32,
 }
 
 impl ClockTime {
-    pub fn new(hours: u8, minutes: u8, seconds: u8) -> Option<Self> {
+    pub fn new(hours: u32, minutes: u32, seconds: u32) -> Option<Self> {
         if hours < 24 && minutes < 60 && seconds < 60 {
             Some(Self {
                 hours,

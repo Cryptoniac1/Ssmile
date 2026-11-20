@@ -31,7 +31,7 @@ static START_TIME: OnceLock<u64> = OnceLock::new();
 
 // Return the current program running time in seconds
 fn program_time() -> u64 {
-    let start = START_TIME.get_or_init(|| current_time());
+    let start = START_TIME.get_or_init(current_time);
 
     current_time() - start
 }
