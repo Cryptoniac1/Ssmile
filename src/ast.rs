@@ -10,7 +10,15 @@ impl Program {
     pub fn new(functions: Vec<Function>) -> Self {
         Self { functions }
     }
+
+    /// Parse a newline- or semicolon-separated Ssmile program.
+    pub fn parse(source: &str) -> Result<Self, ParseError> {
+        parse_program(source)
+    }
 }
+
+/// A parse tree is the fully typed AST for a Ssmile program.
+pub type ParseTree = Program;
 
 /// `INT`: one or more decimal digits.
 pub type Int = u64;
@@ -250,6 +258,228 @@ impl ClockTime {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl ParseError {
+    fn new(line: usize, message: impl Into<String>) -> Self {
+        Self {
+            line,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "line {}: {}", self.line, self.message)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+/// Parse a Ssmile program into its parse tree.
+pub fn parse_program(source: &str) -> Result<ParseTree, ParseError> {
+    let mut functions = Vec::new();
+
+    for (index, line) in split_instructions(source).into_iter().enumerate() {
+        let line_number = index + 1;
+        let instruction = line.trim();
+        if instruction.is_empty() {
+            continue;
+        }
+
+        functions.push(parse_function(instruction, line_number)?);
+    }
+
+    Ok(ParseTree::new(functions))
+}
+
+fn split_instructions(source: &str) -> Vec<String> {
+    let mut instructions = Vec::new();
+
+    for line in source.lines() {
+        for instruction in line.split(';') {
+            instructions.push(instruction.to_string());
+        }
+    }
+
+    instructions
+}
+
+fn parse_function(instruction: &str, line: usize) -> Result<Function, ParseError> {
+    let words = instruction
+        .split_whitespace()
+        .map(|word| word.trim_end_matches(|character: char| ",.".contains(character)))
+        .collect::<Vec<_>>();
+
+    if words.is_empty() {
+        return Err(ParseError::new(line, "empty instruction"));
+    }
+
+    if words
+        .first()
+        .is_some_and(|word| word.eq_ignore_ascii_case("wait"))
+    {
+        if words.len() < 3 {
+            return Err(ParseError::new(line, "expected: wait <integer> <unit>"));
+        }
+        let time = parse_time_words(&words[1..], line)?;
+        return Ok(Function::Wait(time));
+    }
+
+    if let Some(action) = parse_action_words(&words) {
+        if let Some(every_index) = find_word(&words, "every") {
+            let every_start = every_index + 1;
+            let for_index = words
+                .iter()
+                .enumerate()
+                .skip(every_start)
+                .find_map(|(index, word)| word.eq_ignore_ascii_case("for").then_some(index));
+
+            let every_end = for_index.unwrap_or(words.len());
+            if every_end < every_start + 2 {
+                return Err(ParseError::new(
+                    line,
+                    "expected: <action> every <integer> <unit>",
+                ));
+            }
+
+            let every = parse_time_words(&words[every_start..every_end], line)?;
+            if let Some(for_index) = for_index {
+                if for_index + 3 > words.len() {
+                    return Err(ParseError::new(
+                        line,
+                        "expected: <action> every <integer> <unit> for <integer> <unit>",
+                    ));
+                }
+                let duration = parse_time_words(&words[for_index + 1..], line)?;
+
+                return Ok(Function::Loop(Loop::ActionEveryFor {
+                    action,
+                    every,
+                    duration,
+                }));
+            }
+
+            if let Action::Static(static_action) = action {
+                return Ok(Function::Loop(Loop::StaticEvery {
+                    action: static_action,
+                    every,
+                }));
+            }
+
+            return Err(ParseError::new(
+                line,
+                "a continuous action requires a duration: <action> every <integer> <unit> for <integer> <unit>",
+            ));
+        }
+
+        if let Some(for_index) = find_word(&words, "for") {
+            if let Action::Continuous(continuous_action) = action {
+                if for_index + 3 == words.len() {
+                    let duration = parse_time_words(&words[for_index + 1..], line)?;
+                    return Ok(Function::Loop(Loop::ContinuousFor {
+                        action: continuous_action,
+                        duration,
+                    }));
+                }
+            }
+            return Err(ParseError::new(
+                line,
+                "expected: <continuous action> for <integer> <unit>",
+            ));
+        }
+
+        if let Some(at_index) = find_word(&words, "at") {
+            if at_index + 3 > words.len() {
+                return Err(ParseError::new(
+                    line,
+                    "expected: <action> at <integer> <unit>",
+                ));
+            }
+
+            let time = parse_time_words(&words[at_index + 1..], line)?;
+            let identifier = words[at_index + 3..].join(" ");
+
+            return Ok(Function::ScheduledAction {
+                action,
+                at: At::new(time, identifier),
+            });
+        }
+
+        return Ok(Function::Action(action));
+    }
+
+    Err(ParseError::new(
+        line,
+        format!("unknown instruction: {instruction}"),
+    ))
+}
+
+fn find_word(words: &[&str], wanted: &str) -> Option<usize> {
+    words
+        .iter()
+        .position(|word| word.eq_ignore_ascii_case(wanted))
+}
+
+fn parse_action_words(words: &[&str]) -> Option<Action> {
+    let joined = words
+        .iter()
+        .map(|word| word.to_ascii_lowercase())
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if joined == "record" || joined.starts_with("record ") {
+        return Some(Action::Continuous(ContinuousAction::Record));
+    }
+    if joined == "snapshot" || joined.starts_with("snapshot ") {
+        return Some(Action::Static(StaticAction::Snapshot));
+    }
+    if joined == "mic toggle"
+        || joined.starts_with("mic toggle ")
+        || joined == "toggle mic"
+        || joined.starts_with("toggle mic ")
+    {
+        return Some(Action::Static(StaticAction::MicToggle));
+    }
+    if joined == "toggle timestamp" || joined.starts_with("toggle timestamp ") {
+        return Some(Action::Static(StaticAction::ToggleTimestamp));
+    }
+
+    None
+}
+
+fn parse_time_words(words: &[&str], line: usize) -> Result<Time, ParseError> {
+    if words.len() < 2 {
+        return Err(ParseError::new(line, "expected: <integer> <unit>"));
+    }
+
+    let value = words[0].parse::<Int>().map_err(|_| {
+        ParseError::new(
+            line,
+            format!("expected a decimal integer, found '{}'", words[0]),
+        )
+    })?;
+
+    let unit = match words[1].to_ascii_lowercase().as_str() {
+        "s" | "sec" | "secs" | "second" | "seconds" => TimeUnit::Seconds,
+        "m" | "min" | "mins" | "minute" | "minutes" => TimeUnit::Minutes,
+        "h" | "hr" | "hrs" | "hour" | "hours" => TimeUnit::Hours,
+        unit => {
+            return Err(ParseError::new(
+                line,
+                format!("unknown time unit '{unit}'; use seconds, minutes, or hours"),
+            ));
+        }
+    };
+
+    Ok(Time::new(value, unit))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,5 +505,53 @@ mod tests {
         });
 
         assert_eq!(ast, expected);
+    }
+
+    #[test]
+    fn parses_record_every_instruction() {
+        let parse_tree = parse_program("record every 5 seconds for 30 seconds").unwrap();
+
+        assert_eq!(
+            parse_tree.functions,
+            vec![Function::Loop(Loop::ActionEveryFor {
+                action: Action::Continuous(ContinuousAction::Record),
+                every: Time::new(5, TimeUnit::Seconds),
+                duration: Time::new(30, TimeUnit::Seconds),
+            })]
+        );
+    }
+
+    #[test]
+    fn parses_snapshot_at_instruction() {
+        let parse_tree = parse_program("snapshot at 10 seconds").unwrap();
+
+        assert_eq!(
+            parse_tree.functions,
+            vec![Function::ScheduledAction {
+                action: Action::Static(StaticAction::Snapshot),
+                at: At::new(Time::new(10, TimeUnit::Seconds), ""),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_multiple_instructions_and_wait() {
+        let parse_tree = parse_program(
+            "record every 5 seconds for 30 seconds\nsnapshot at 10 seconds\nwait 2 minutes",
+        )
+        .unwrap();
+
+        assert_eq!(parse_tree.functions.len(), 3);
+        assert_eq!(
+            parse_tree.functions[2],
+            Function::Wait(Time::new(2, TimeUnit::Minutes))
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_time_unit() {
+        let error = parse_program("snapshot at 10 bananas").unwrap_err();
+        assert_eq!(error.line, 1);
+        assert!(error.message.contains("unknown time unit"));
     }
 }
