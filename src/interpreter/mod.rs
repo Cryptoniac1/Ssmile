@@ -95,19 +95,20 @@ impl SsmileInterpreter {
                                 
                             };
                             self.current_commands.push(command);
+                            self.in_use_timestamps.push(timestamp);
                         },
 
                         ast::Loop::ContinuousFor {action: a, duration: d} => {
                             let action = ast::Action::Continuous(a);
                             let function = ast::Function::Action(action);
                             let timestamp = super::current_time();
-                            let update_period = Some(e); 
+                            let update_period = None; 
 
                             let command = Command {
                                 timestamp,
                                 function,
                                 camera,
-                                update_period,
+                                None,
                                 
                             };
                             self.current_commands.push(command);
