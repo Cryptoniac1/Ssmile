@@ -108,11 +108,14 @@ impl SsmileInterpreter {
                                 timestamp,
                                 function,
                                 camera,
-                                None,
+                                update_period,
                                 
                             };
                             self.current_commands.push(command);
                         },
+                        _ => {
+                            unimplemented!();
+                        }
                     }
                 },
                 ast::Function::Action(A) => {
