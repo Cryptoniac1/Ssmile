@@ -53,11 +53,10 @@ pub enum Function {
         action: Action,
         at: At,
     },
-    Sequence {
-        first: Box<Function>,
-        second: Box<Function>,
-    },
-    OnCamera(OnCamera),
+    //Sequence {
+    //    first: Box<Function>,
+    //    second: Box<Function>,
+    //},
 }
 
 /// `action`.
@@ -115,27 +114,27 @@ impl At {
     }
 }
 
-/// `on camera → camera function`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OnCamera {
-    pub camera: Camera,
-    pub function: Box<Function>,
-}
+///// `on camera → camera function`.
+//#[derive(Debug, Clone, PartialEq, Eq)]
+//pub struct OnCamera {
+//    pub camera: Camera,
+//    pub function: Box<Function>,
+//}
 
 /// `camera → camera identifier (config) {function}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Camera {
     pub identifier: String,
     pub config: Config,
-    pub function: Box<Function>,
+    pub program: Program,
 }
 
 impl Camera {
-    pub fn new(identifier: impl Into<String>, config: Config, function: Function) -> Self {
+    pub fn new(identifier: impl Into<String>, config: Config, program: Program) -> Self {
         Self {
             identifier: identifier.into(),
             config,
-            function: Box::new(function),
+            program,
         }
     }
 }
