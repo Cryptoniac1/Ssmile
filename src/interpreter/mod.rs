@@ -21,7 +21,8 @@ pub fn run_interpreter(args: Vec<String>) -> i32 {
 struct Command {
     timestamp: u64,
     function: ast::Function,
-    camera: ast::Camera,
+    camera_id: String,
+    camera_config: ast::Config,
     update_period: Option<ast::Time>,
     loop_type: Option<ast::Loop>,
 }
@@ -85,10 +86,11 @@ impl SsmileInterpreter {
                     let command = Command {
                         timestamp,
                         function,
-                        camera: camera.clone(),
+                        camera_id: camera.identifier.clone(),
+                        camera_config: camera.config.clone(),
                         update_period,
                         loop_type,
-                    };
+                    }; 
 
                     self.insert_command(command);
                 }
@@ -111,7 +113,8 @@ impl SsmileInterpreter {
                             let command = Command {
                                 timestamp,
                                 function,
-                                camera: camera.clone(),
+                                camera_id: camera.identifier.clone(),
+                                camera_config: camera.config.clone(),
                                 update_period,
                                 loop_type,
                             };
@@ -136,7 +139,8 @@ impl SsmileInterpreter {
                             let command = Command {
                                 timestamp,
                                 function,
-                                camera: camera.clone(),
+                                camera_id: camera.identifier.clone(),
+                                camera_config: camera.config.clone(),
                                 update_period,
                                 loop_type,
                             };
@@ -159,7 +163,8 @@ impl SsmileInterpreter {
                             let command = Command {
                                 timestamp,
                                 function,
-                                camera: camera.clone(),
+                                camera_id: camera.identifier.clone(),
+                                camera_config: camera.config.clone(),
                                 update_period,
                                 loop_type,
                             };
@@ -177,15 +182,16 @@ impl SsmileInterpreter {
                     let command = Command {
                         timestamp,
                         function,
-                        camera: camera.clone(),
+                        camera_id: camera.identifier.clone(),
+                        camera_config: camera.config.clone(),
                         update_period,
                         loop_type,
                     };
                     self.insert_command(command);
                 }
                 ast::Function::ScheduledAction {
-                    action: action,
-                    at: at,
+                    action,
+                    at
                 } => {
                     let timestamp = super::program_time() + at.time.to_seconds();
                     let function = ast::Function::Action(action.clone());
@@ -195,7 +201,8 @@ impl SsmileInterpreter {
                     let command = Command {
                         timestamp,
                         function,
-                        camera: camera.clone(),
+                        camera_id: camera.identifier.clone(),
+                        camera_config: camera.config.clone(),
                         update_period,
                         loop_type,
                     };
