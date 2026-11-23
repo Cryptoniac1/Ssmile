@@ -135,7 +135,7 @@ impl SsmileInterpreter {
                         } => {
                             // TODO ensure that ContinuousFor puts the opposite version in when
                             // executed
-                            let action = ast::Action::Continuous(*a);
+                            let action = ast::Action::Continuous(a.clone());
                             let function = ast::Function::Action(action);
                             let timestamp = super::current_time();
                             let update_period = Some(d.clone());
@@ -224,6 +224,25 @@ impl SsmileInterpreter {
                     };
                     self.insert_command(command);
                 }
+                ast::Function::ScheduledLoop { loop_type, at } => {
+                    let start = self.current_commands.len();
+                    let scheduled_camera = ast::Camera::new(
+                        camera.identifier.clone(),
+                        camera.config.clone(),
+                        ast::Program::new(vec![ast::Function::Loop(loop_type.clone())]),
+                    );
+                    self.insert_commands(scheduled_camera);
+                    let timestamp = super::current_time() + at.time.to_seconds();
+                    for command in &mut self.current_commands[start..] {
+                        command.timestamp = timestamp;
+                        if let Some(ast::Loop::ActionEveryFor { duration, .. }) =
+                            command.loop_type.as_ref()
+                        {
+                            command.end_timestamp = Some(timestamp + duration.to_seconds());
+                        }
+                    }
+                    self.current_commands.sort();
+                }
             }
         }
     }
@@ -251,7 +270,7 @@ impl SsmileInterpreter {
             if matches!(
                 command.function,
                 ast::Function::Action(ast::Action::Continuous(
-                    ast::ContinuousAction::Record
+                    ast::ContinuousAction::Record(_)
                 ))
             ) {
                 self.output_buffer
@@ -271,12 +290,20 @@ impl SsmileInterpreter {
                 self.output_buffer.push(format!("{message}: {timestamp}"));
             }
             ast::Function::Action(ast::Action::Continuous(
-                ast::ContinuousAction::Record,
+                ast::ContinuousAction::Record(_),
             )) => {
                 self.output_buffer
                     .push(format!("started recording: {timestamp}"));
             }
-            ast::Function::Loop(_) | ast::Function::ScheduledAction { .. } => {}
+            ast::Function::Action(ast::Action::Continuous(
+                ast::ContinuousAction::StopRecord(_),
+            )) => {
+                self.output_buffer
+                    .push(format!("stopped recording: {timestamp}"));
+            }
+            ast::Function::Loop(_)
+            | ast::Function::ScheduledAction { .. }
+            | ast::Function::ScheduledLoop { .. } => {}
         }
 
         let update_period = command.update_period.as_ref().map(ast::Time::to_seconds);

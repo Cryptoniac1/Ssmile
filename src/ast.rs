@@ -58,10 +58,7 @@ pub enum Function {
     Loop(Loop),
     Action(Action),
     ScheduledAction { action: Action, at: At },
-    //Sequence {
-    //    first: Box<Function>,
-    //    second: Box<Function>,
-    //},
+    ScheduledLoop { loop_type: Loop, at: At },
 }
 
 /// `action`.
@@ -72,9 +69,10 @@ pub enum Action {
 }
 
 /// `continuous`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContinuousAction {
-    Record,
+    Record(String),
+    StopRecord(String),
 }
 
 /// `static`.
@@ -240,7 +238,7 @@ impl Config {
     }
 }
 
-/// `00 : 00 : 00` used by the `realtime` configuration.
+/// `00 : 00 : 00` used by the time configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClockTime {
     pub hours: u32,
@@ -335,7 +333,16 @@ fn parse_function(instruction: &str, line: usize) -> Result<Function, ParseError
         return Ok(Function::Wait(time));
     }
 
-    if let Some(action) = parse_action_words(&words) {
+    let action_end = ["at", "every", "for"]
+        .iter()
+        .filter_map(|word| find_word(&words, word))
+        .min()
+        .unwrap_or(words.len());
+    if let Some(action) = parse_action_words(&words[..action_end]) {
+        let at = find_word(&words, "at")
+            .map(|at_index| parse_at_words(&words, at_index, line))
+            .transpose()?;
+
         if let Some(every_index) = find_word(&words, "every") {
             let every_start = every_index + 1;
             let for_index = words
@@ -344,7 +351,11 @@ fn parse_function(instruction: &str, line: usize) -> Result<Function, ParseError
                 .skip(every_start)
                 .find_map(|(index, word)| word.eq_ignore_ascii_case("for").then_some(index));
 
-            let every_end = for_index.unwrap_or(words.len());
+            let every_end = [for_index, find_word(&words, "at")]
+                .into_iter()
+                .flatten()
+                .min()
+                .unwrap_or(words.len());
             if every_end < every_start + 2 {
                 return Err(ParseError::new(
                     line,
@@ -362,18 +373,26 @@ fn parse_function(instruction: &str, line: usize) -> Result<Function, ParseError
                 }
                 let duration = parse_time_words(&words[for_index + 1..], line)?;
 
-                return Ok(Function::Loop(Loop::ActionEveryFor {
+                let loop_type = Loop::ActionEveryFor {
                     action,
                     every,
                     duration,
-                }));
+                };
+                return Ok(match at {
+                    Some(at) => Function::ScheduledLoop { loop_type, at },
+                    None => Function::Loop(loop_type),
+                });
             }
 
             if let Action::Static(static_action) = action {
-                return Ok(Function::Loop(Loop::StaticEvery {
+                let loop_type = Loop::StaticEvery {
                     action: static_action,
                     every,
-                }));
+                };
+                return Ok(match at {
+                    Some(at) => Function::ScheduledLoop { loop_type, at },
+                    None => Function::Loop(loop_type),
+                });
             }
 
             return Err(ParseError::new(
@@ -384,12 +403,17 @@ fn parse_function(instruction: &str, line: usize) -> Result<Function, ParseError
 
         if let Some(for_index) = find_word(&words, "for") {
             if let Action::Continuous(continuous_action) = action {
-                if for_index + 3 == words.len() {
-                    let duration = parse_time_words(&words[for_index + 1..], line)?;
-                    return Ok(Function::Loop(Loop::ContinuousFor {
+                let duration_end = find_word(&words, "at").unwrap_or(words.len());
+                if for_index + 3 <= duration_end {
+                    let duration = parse_time_words(&words[for_index + 1..duration_end], line)?;
+                    let loop_type = Loop::ContinuousFor {
                         action: continuous_action,
                         duration,
-                    }));
+                    };
+                    return Ok(match at {
+                        Some(at) => Function::ScheduledLoop { loop_type, at },
+                        None => Function::Loop(loop_type),
+                    });
                 }
             }
             return Err(ParseError::new(
@@ -424,6 +448,19 @@ fn parse_function(instruction: &str, line: usize) -> Result<Function, ParseError
     ))
 }
 
+fn parse_at_words(words: &[&str], at_index: usize, line: usize) -> Result<At, ParseError> {
+    if at_index + 3 > words.len() {
+        return Err(ParseError::new(
+            line,
+            "expected: at <integer> <unit> [identifier]",
+        ));
+    }
+
+    let time = parse_time_words(&words[at_index + 1..], line)?;
+    let identifier = words[at_index + 3..].join(" ");
+    Ok(At::new(time, identifier))
+}
+
 fn find_word(words: &[&str], wanted: &str) -> Option<usize> {
     words
         .iter()
@@ -437,8 +474,29 @@ fn parse_action_words(words: &[&str]) -> Option<Action> {
         .collect::<Vec<_>>()
         .join(" ");
 
-    if joined == "record" || joined.starts_with("record ") {
-        return Some(Action::Continuous(ContinuousAction::Record));
+    let compact = joined
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>();
+    if let Some(variable) = compact
+        .strip_prefix("record(")
+        .and_then(|value| value.strip_suffix(')'))
+    {
+        if !variable.is_empty() {
+            return Some(Action::Continuous(ContinuousAction::Record(
+                variable.to_string(),
+            )));
+        }
+    }
+    if let Some(variable) = compact
+        .strip_prefix("stoprecord(")
+        .and_then(|value| value.strip_suffix(')'))
+    {
+        if !variable.is_empty() {
+            return Some(Action::Continuous(ContinuousAction::StopRecord(
+                variable.to_string(),
+            )));
+        }
     }
     if joined == "snapshot" || joined.starts_with("snapshot ") {
         return Some(Action::Static(StaticAction::Snapshot));
@@ -491,13 +549,13 @@ mod tests {
     #[test]
     fn record_every_ten_minutes_for_three_seconds_builds_expected_ast() {
         let ast = Function::Loop(Loop::ActionEveryFor {
-            action: Action::Continuous(ContinuousAction::Record),
+            action: Action::Continuous(ContinuousAction::Record("camera".to_string())),
             every: Time::new(10, TimeUnit::Minutes),
             duration: Time::new(3, TimeUnit::Seconds),
         });
 
         let expected = Function::Loop(Loop::ActionEveryFor {
-            action: Action::Continuous(ContinuousAction::Record),
+            action: Action::Continuous(ContinuousAction::Record("camera".to_string())),
             every: Time {
                 value: 10,
                 unit: TimeUnit::Minutes,
@@ -513,12 +571,12 @@ mod tests {
 
     #[test]
     fn parses_record_every_instruction() {
-        let parse_tree = parse_program("record every 5 seconds for 30 seconds").unwrap();
+        let parse_tree = parse_program("record(camera) every 5 seconds for 30 seconds").unwrap();
 
         assert_eq!(
             parse_tree.functions,
             vec![Function::Loop(Loop::ActionEveryFor {
-                action: Action::Continuous(ContinuousAction::Record),
+                action: Action::Continuous(ContinuousAction::Record("camera".to_string())),
                 every: Time::new(5, TimeUnit::Seconds),
                 duration: Time::new(30, TimeUnit::Seconds),
             })]
@@ -539,9 +597,44 @@ mod tests {
     }
 
     #[test]
+    fn parses_variable_record_actions() {
+        let parse_tree = parse_program("record(front) ; stop record(front)").unwrap();
+
+        assert_eq!(
+            parse_tree.functions,
+            vec![
+                Function::Action(Action::Continuous(ContinuousAction::Record(
+                    "front".to_string()
+                ))),
+                Function::Action(Action::Continuous(ContinuousAction::StopRecord(
+                    "front".to_string()
+                ))),
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_scheduled_loop() {
+        let parse_tree =
+            parse_program("record(front) every 5 seconds for 30 seconds at 10 seconds").unwrap();
+
+        assert_eq!(
+            parse_tree.functions,
+            vec![Function::ScheduledLoop {
+                loop_type: Loop::ActionEveryFor {
+                    action: Action::Continuous(ContinuousAction::Record("front".to_string())),
+                    every: Time::new(5, TimeUnit::Seconds),
+                    duration: Time::new(30, TimeUnit::Seconds),
+                },
+                at: At::new(Time::new(10, TimeUnit::Seconds), ""),
+            }]
+        );
+    }
+
+    #[test]
     fn parses_multiple_instructions_and_wait() {
         let parse_tree = parse_program(
-            "record every 5 seconds for 30 seconds\nsnapshot at 10 seconds\nwait 2 minutes",
+            "record(camera) every 5 seconds for 30 seconds\nsnapshot at 10 seconds\nwait 2 minutes",
         )
         .unwrap();
 
