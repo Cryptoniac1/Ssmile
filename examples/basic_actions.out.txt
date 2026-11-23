@@ -1,0 +1,3 @@
+took snapshot: 0
+toggled microphone: 0
+toggled timestamp: 0

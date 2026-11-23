@@ -1,21 +1,49 @@
 use super::ast;
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
 
 pub fn run_interpreter(args: Vec<String>) -> i32 {
-    let mut code: i32 = 0;
-    // This is completely unimplemented as of yet
-    match args[2].as_str() {
-        "filler" => {
-            // this is just to make cargo shut up
-            code = 1
+    let Some(input_path) = args.get(2) else {
+        eprintln!("Error: missing source file");
+        return 1;
+    };
+
+    let source = match fs::read_to_string(input_path) {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("Error: could not read '{input_path}': {error}");
+            return 1;
         }
-        _ => {
-            println!("Error: Unknown file");
+    };
+
+    let program = match ast::parse_program(&source) {
+        Ok(program) => program,
+        Err(error) => {
+            eprintln!("Error: could not parse '{input_path}': {error}");
+            return 1;
         }
+    };
+
+    let camera = ast::Camera::new(input_path, ast::Config::default(), program);
+    let mut interpreter = SsmileInterpreter::new();
+    interpreter.insert_commands(camera);
+    interpreter.interpret();
+
+    let mut output_path = PathBuf::from(input_path);
+    output_path.set_extension("out.txt");
+    let output = interpreter.output().join("\n");
+    if let Err(error) = fs::write(&output_path, format!("{output}\n")) {
+        eprintln!(
+            "Error: could not write '{}': {error}",
+            output_path.display()
+        );
+        return 1;
     }
-    println!("Running the compiler");
-    code
+
+    println!("Wrote interpreter output to {}", output_path.display());
+    0
 }
 
 struct Command {
@@ -264,7 +292,7 @@ impl SsmileInterpreter {
     }
 
     pub fn execute(&mut self, command: Command) {
-        let timestamp = super::current_time();
+        let timestamp = super::program_time();
 
         if command.is_stop {
             if matches!(

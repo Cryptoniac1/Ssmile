@@ -1,0 +1,3 @@
+record(front) for 5 seconds
+record(back) every 5 seconds for 20 seconds at 2 seconds
+stop record(front)
