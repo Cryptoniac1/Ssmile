@@ -35,7 +35,7 @@ impl Time {
         Self { value, unit }
     }
 
-    pub fn to_seconds(&mut self) -> u64 {
+    pub fn to_seconds(&self) -> u64 {
         match self.unit {
             TimeUnit::Seconds => self.value,
             TimeUnit::Minutes => self.value * 60,
@@ -57,10 +57,7 @@ pub enum Function {
     Wait(Time),
     Loop(Loop),
     Action(Action),
-    ScheduledAction {
-        action: Action,
-        at: At,
-    },
+    ScheduledAction { action: Action, at: At },
     //Sequence {
     //    first: Box<Function>,
     //    second: Box<Function>,

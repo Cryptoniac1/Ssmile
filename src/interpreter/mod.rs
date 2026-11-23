@@ -1,6 +1,6 @@
-use std::collections::HashSet;
-use std::cmp::Ordering;
 use super::ast;
+use std::cmp::Ordering;
+use std::collections::HashSet;
 
 pub fn run_interpreter(args: Vec<String>) -> i32 {
     let mut code: i32 = 0;
@@ -23,6 +23,7 @@ struct Command {
     function: ast::Function,
     camera: ast::Camera,
     update_period: Option<ast::Time>,
+    loop_type: Option<ast::Loop>,
 }
 
 impl PartialEq for Command {
@@ -60,85 +61,173 @@ impl SsmileInterpreter {
         }
     }
 
-    fn insert_commands(&mut self, camera: ast::Camera ) {
-        for f in camera.program.functions {
+    fn insert_command(&mut self, command: Command) {
+        // 1. Empty: just push
+        if self.current_commands.is_empty() {
+            self.current_commands.push(command);
+            return;
+        }
+
+        // 2. Binary search for the slot after the last duplicate, then insert
+        let pos = self.current_commands.partition_point(|c| c <= &command);
+        self.current_commands.insert(pos, command);
+    }
+
+    fn insert_commands(&mut self, camera: ast::Camera) {
+        for f in &camera.program.functions {
             match f {
-                ast::Function::Wait(T) => {
-                    unimplemented!();
-                },
+                ast::Function::Wait(time) => {
+                    let timestamp = super::current_time();
+                    let function = ast::Function::Wait(time.clone());
+                    let update_period = None;
+                    let loop_type = None;
+
+                    let command = Command {
+                        timestamp,
+                        function,
+                        camera: camera.clone(),
+                        update_period,
+                        loop_type,
+                    };
+
+                    self.insert_command(command);
+                }
                 ast::Function::Loop(l) => {
-                    // StaticEvery {
-                    //     action: StaticAction,
-                    //     every: Time,
-                    // },
-                    // ContinuousFor {
-                    //     action: ContinuousAction,
-                    //     duration: Time,
-                    // },
-                    // ActionEveryFor {
-                    //     action: Action,
-                    //     every: Time,
-                    //     duration: Time,
-                    // },
                     match l {
-                        ast::Loop::StaticEvery {action: a, every: e} => {
-                            let action = ast::Action::Static(a);
+                        ast::Loop::StaticEvery {
+                            action: a,
+                            every: e,
+                        } => {
+                            let action = ast::Action::Static(*a);
                             let function = ast::Function::Action(action);
                             let timestamp = super::current_time();
-                            let update_period = Some(e); 
+                            let update_period = Some(e.clone());
+
+                            let loop_type = Some(ast::Loop::StaticEvery {
+                                action: a.clone(),
+                                every: e.clone(),
+                            });
 
                             let command = Command {
                                 timestamp,
                                 function,
-                                camera,
+                                camera: camera.clone(),
                                 update_period,
-                                
+                                loop_type,
                             };
-                            self.current_commands.push(command);
-                            self.in_use_timestamps.push(timestamp);
-                        },
+                            self.insert_command(command);
+                        }
 
-                        ast::Loop::ContinuousFor {action: a, duration: d} => {
-                            let action = ast::Action::Continuous(a);
+                        ast::Loop::ContinuousFor {
+                            action: a,
+                            duration: d,
+                        } => {
+                            // TODO ensure that ContinuousFor puts the opposite version in when
+                            // executed
+                            let action = ast::Action::Continuous(*a);
                             let function = ast::Function::Action(action);
                             let timestamp = super::current_time();
-                            let update_period = None; 
+                            let update_period = Some(d.clone());
+                            let loop_type = Some(ast::Loop::ContinuousFor {
+                                action: a.clone(),
+                                duration: d.clone(),
+                            });
 
                             let command = Command {
                                 timestamp,
                                 function,
-                                camera,
+                                camera: camera.clone(),
                                 update_period,
-                                
+                                loop_type,
                             };
-                            self.current_commands.push(command);
-                        },
-                        _ => {
-                            unimplemented!();
+                            self.insert_command(command);
+                        }
+                        ast::Loop::ActionEveryFor {
+                            action: a,
+                            every: e,
+                            duration: d,
+                        } => {
+                            let function = ast::Function::Action(a.clone());
+                            let timestamp = super::current_time();
+                            let update_period = Some(d.clone());
+                            let loop_type = Some(ast::Loop::ActionEveryFor {
+                                action: a.clone(),
+                                duration: d.clone(),
+                                every: e.clone(),
+                            });
+
+                            let command = Command {
+                                timestamp,
+                                function,
+                                camera: camera.clone(),
+                                update_period,
+                                loop_type,
+                            };
+                            self.insert_command(command);
                         }
                     }
-                },
-                ast::Function::Action(A) => {
-                    unimplemented!();
-                },
-                //ast::Function::ScheduledAction(A, T) => {
-                _ => {
-                    unimplemented!();
-                },
+                }
+
+                ast::Function::Action(action) => {
+                    let timestamp = super::current_time();
+                    let function = ast::Function::Action(action.clone());
+                    let update_period = None;
+                    let loop_type = None;
+
+                    let command = Command {
+                        timestamp,
+                        function,
+                        camera: camera.clone(),
+                        update_period,
+                        loop_type,
+                    };
+                    self.insert_command(command);
+                }
+                ast::Function::ScheduledAction {
+                    action: action,
+                    at: at,
+                } => {
+                    let timestamp = super::program_time() + at.time.to_seconds();
+                    let function = ast::Function::Action(action.clone());
+                    let update_period = None;
+                    let loop_type = None;
+
+                    let command = Command {
+                        timestamp,
+                        function,
+                        camera: camera.clone(),
+                        update_period,
+                        loop_type,
+                    };
+                    self.insert_command(command);
+                }
             }
         }
     }
 
     pub fn interpret(&mut self) {
-
-        /* TODO 
+        /* TODO
          * Run while !current_commands.is_empty()
          * execute and add commands based on the update_period
          * update in_use_timstamps based on what is in and not in the vector
          * execute, and put it in the vector
          */
+        while !self.current_commands.is_empty() {
+            // This is only safe because we check in the line above if it is empty
+            if super::current_time() >= self.current_commands[0].timestamp {
+                let command = self.current_commands.remove(0);
+                self.execute(command);
+            }
+        }
+    }
 
-        
+    pub fn execute(&mut self, command: Command) {
+        /* TODO
+         * Run while !current_commands.is_empty()
+         * execute and add commands based on the update_period
+         * update in_use_timstamps based on what is in and not in the vector
+         * execute, and put it in the vector
+         */
         unimplemented!();
     }
 }
