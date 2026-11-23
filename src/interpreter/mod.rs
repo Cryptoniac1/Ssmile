@@ -25,6 +25,8 @@ struct Command {
     camera_config: ast::Config,
     update_period: Option<ast::Time>,
     loop_type: Option<ast::Loop>,
+    end_timestamp: Option<u64>,
+    is_stop: bool,
 }
 
 impl PartialEq for Command {
@@ -51,6 +53,7 @@ pub struct SsmileInterpreter {
     vars: HashSet<String>,
     current_commands: Vec<Command>,
     in_use_timestamps: Vec<u64>,
+    output_buffer: Vec<String>,
 }
 
 impl SsmileInterpreter {
@@ -59,6 +62,7 @@ impl SsmileInterpreter {
             vars: HashSet::new(),
             current_commands: Vec::new(),
             in_use_timestamps: Vec::new(),
+            output_buffer: Vec::new(),
         }
     }
 
@@ -90,6 +94,8 @@ impl SsmileInterpreter {
                         camera_config: camera.config.clone(),
                         update_period,
                         loop_type,
+                        end_timestamp: None,
+                        is_stop: false,
                     }; 
 
                     self.insert_command(command);
@@ -117,6 +123,8 @@ impl SsmileInterpreter {
                                 camera_config: camera.config.clone(),
                                 update_period,
                                 loop_type,
+                                end_timestamp: None,
+                                is_stop: false,
                             };
                             self.insert_command(command);
                         }
@@ -143,6 +151,8 @@ impl SsmileInterpreter {
                                 camera_config: camera.config.clone(),
                                 update_period,
                                 loop_type,
+                                end_timestamp: None,
+                                is_stop: false,
                             };
                             self.insert_command(command);
                         }
@@ -153,7 +163,7 @@ impl SsmileInterpreter {
                         } => {
                             let function = ast::Function::Action(a.clone());
                             let timestamp = super::current_time();
-                            let update_period = Some(d.clone());
+                            let update_period = Some(e.clone());
                             let loop_type = Some(ast::Loop::ActionEveryFor {
                                 action: a.clone(),
                                 duration: d.clone(),
@@ -167,6 +177,8 @@ impl SsmileInterpreter {
                                 camera_config: camera.config.clone(),
                                 update_period,
                                 loop_type,
+                                end_timestamp: Some(timestamp + d.to_seconds()),
+                                is_stop: false,
                             };
                             self.insert_command(command);
                         }
@@ -186,6 +198,8 @@ impl SsmileInterpreter {
                         camera_config: camera.config.clone(),
                         update_period,
                         loop_type,
+                        end_timestamp: None,
+                        is_stop: false,
                     };
                     self.insert_command(command);
                 }
@@ -205,6 +219,8 @@ impl SsmileInterpreter {
                         camera_config: camera.config.clone(),
                         update_period,
                         loop_type,
+                        end_timestamp: None,
+                        is_stop: false,
                     };
                     self.insert_command(command);
                 }
@@ -229,12 +245,80 @@ impl SsmileInterpreter {
     }
 
     pub fn execute(&mut self, command: Command) {
-        /* TODO
-         * Run while !current_commands.is_empty()
-         * execute and add commands based on the update_period
-         * update in_use_timstamps based on what is in and not in the vector
-         * execute, and put it in the vector
-         */
-        unimplemented!();
+        let timestamp = super::current_time();
+
+        if command.is_stop {
+            if matches!(
+                command.function,
+                ast::Function::Action(ast::Action::Continuous(
+                    ast::ContinuousAction::Record
+                ))
+            ) {
+                self.output_buffer
+                    .push(format!("stopped recording: {timestamp}"));
+            }
+            return;
+        }
+
+        match &command.function {
+            ast::Function::Wait(_) => {}
+            ast::Function::Action(ast::Action::Static(action)) => {
+                let message = match action {
+                    ast::StaticAction::Snapshot => "took snapshot",
+                    ast::StaticAction::MicToggle => "toggled microphone",
+                    ast::StaticAction::ToggleTimestamp => "toggled timestamp",
+                };
+                self.output_buffer.push(format!("{message}: {timestamp}"));
+            }
+            ast::Function::Action(ast::Action::Continuous(
+                ast::ContinuousAction::Record,
+            )) => {
+                self.output_buffer
+                    .push(format!("started recording: {timestamp}"));
+            }
+            ast::Function::Loop(_) | ast::Function::ScheduledAction { .. } => {}
+        }
+
+        let update_period = command.update_period.as_ref().map(ast::Time::to_seconds);
+
+        match command.loop_type.clone() {
+            Some(ast::Loop::StaticEvery { .. }) => {
+                if let Some(period) = update_period {
+                    let mut next_command = command;
+                    next_command.timestamp += period;
+                    self.insert_command(next_command);
+                }
+            }
+            Some(ast::Loop::ContinuousFor { duration, .. }) => {
+                let stop_command = Command {
+                    timestamp: command.timestamp + duration.to_seconds(),
+                    function: command.function.clone(),
+                    camera_id: command.camera_id,
+                    camera_config: command.camera_config,
+                    update_period: None,
+                    loop_type: None,
+                    end_timestamp: None,
+                    is_stop: true,
+                };
+                self.insert_command(stop_command);
+            }
+            Some(ast::Loop::ActionEveryFor { .. }) => {
+                if let (Some(period), Some(end_timestamp)) =
+                    (update_period, command.end_timestamp)
+                {
+                    let next_timestamp = command.timestamp + period;
+                    if next_timestamp <= end_timestamp {
+                        let mut next_command = command;
+                        next_command.timestamp = next_timestamp;
+                        self.insert_command(next_command);
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    pub fn output(&self) -> &[String] {
+        &self.output_buffer
     }
 }
