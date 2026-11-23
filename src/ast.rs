@@ -34,6 +34,14 @@ impl Time {
     pub fn new(value: Int, unit: TimeUnit) -> Self {
         Self { value, unit }
     }
+
+    pub fn to_seconds(&mut self) -> u64 {
+        match self.unit {
+            TimeUnit::Seconds => self.value,
+            TimeUnit::Minutes => self.value * 60,
+            TimeUnit::Hours => self.value * 3600,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
