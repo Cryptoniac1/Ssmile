@@ -53,7 +53,6 @@ struct Command {
     camera_config: ast::Config,
     update_period: Option<ast::Time>,
     loop_type: Option<ast::Loop>,
-    end_timestamp: Option<u64>,
     is_stop: bool,
 }
 
@@ -122,9 +121,8 @@ impl SsmileInterpreter {
                         camera_config: camera.config.clone(),
                         update_period,
                         loop_type,
-                        end_timestamp: None,
                         is_stop: false,
-                    }; 
+                    };
 
                     self.insert_command(command);
                 }
@@ -151,7 +149,6 @@ impl SsmileInterpreter {
                                 camera_config: camera.config.clone(),
                                 update_period,
                                 loop_type,
-                                end_timestamp: None,
                                 is_stop: false,
                             };
                             self.insert_command(command);
@@ -179,7 +176,6 @@ impl SsmileInterpreter {
                                 camera_config: camera.config.clone(),
                                 update_period,
                                 loop_type,
-                                end_timestamp: None,
                                 is_stop: false,
                             };
                             self.insert_command(command);
@@ -205,7 +201,6 @@ impl SsmileInterpreter {
                                 camera_config: camera.config.clone(),
                                 update_period,
                                 loop_type,
-                                end_timestamp: Some(timestamp + d.to_seconds()),
                                 is_stop: false,
                             };
                             self.insert_command(command);
@@ -226,15 +221,11 @@ impl SsmileInterpreter {
                         camera_config: camera.config.clone(),
                         update_period,
                         loop_type,
-                        end_timestamp: None,
                         is_stop: false,
                     };
                     self.insert_command(command);
                 }
-                ast::Function::ScheduledAction {
-                    action,
-                    at
-                } => {
+                ast::Function::ScheduledAction { action, at } => {
                     let timestamp = super::program_time() + at.time.to_seconds();
                     let function = ast::Function::Action(action.clone());
                     let update_period = None;
@@ -247,29 +238,47 @@ impl SsmileInterpreter {
                         camera_config: camera.config.clone(),
                         update_period,
                         loop_type,
-                        end_timestamp: None,
                         is_stop: false,
                     };
                     self.insert_command(command);
                 }
                 ast::Function::ScheduledLoop { loop_type, at } => {
-                    let start = self.current_commands.len();
-                    let scheduled_camera = ast::Camera::new(
-                        camera.identifier.clone(),
-                        camera.config.clone(),
-                        ast::Program::new(vec![ast::Function::Loop(loop_type.clone())]),
-                    );
-                    self.insert_commands(scheduled_camera);
-                    let timestamp = super::current_time() + at.time.to_seconds();
-                    for command in &mut self.current_commands[start..] {
-                        command.timestamp = timestamp;
-                        if let Some(ast::Loop::ActionEveryFor { duration, .. }) =
-                            command.loop_type.as_ref()
-                        {
-                            command.end_timestamp = Some(timestamp + duration.to_seconds());
-                        }
-                    }
-                    self.current_commands.sort();
+                    let timestamp = super::program_time() + at.time.to_seconds();
+
+                    let (function, update_period) = match loop_type.clone() {
+                        ast::Loop::StaticEvery {
+                            action: a,
+                            every: e,
+                        } => (
+                            ast::Function::Action(ast::Action::Static(a.clone())),
+                            Some(e),
+                        ),
+                        ast::Loop::ContinuousFor {
+                            action: a,
+                            duration: d,
+                        } => (
+                            ast::Function::Action(ast::Action::Continuous(a.clone())),
+                            Some(d),
+                        ),
+                        ast::Loop::ActionEveryFor {
+                            action: a,
+                            every: e,
+                            duration: _,
+                        } => (ast::Function::Action(a.clone()), Some(e)),
+                    };
+
+                    let loop_type = Some(loop_type.clone());
+
+                    let command = Command {
+                        timestamp,
+                        function,
+                        camera_id: camera.identifier.clone(),
+                        camera_config: camera.config.clone(),
+                        update_period,
+                        loop_type,
+                        is_stop: false,
+                    };
+                    self.insert_command(command);
                 }
             }
         }
@@ -297,9 +306,7 @@ impl SsmileInterpreter {
         if command.is_stop {
             if matches!(
                 command.function,
-                ast::Function::Action(ast::Action::Continuous(
-                    ast::ContinuousAction::Record(_)
-                ))
+                ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record(_)))
             ) {
                 self.output_buffer
                     .push(format!("stopped recording: {timestamp}"));
@@ -317,15 +324,13 @@ impl SsmileInterpreter {
                 };
                 self.output_buffer.push(format!("{message}: {timestamp}"));
             }
-            ast::Function::Action(ast::Action::Continuous(
-                ast::ContinuousAction::Record(_),
-            )) => {
+            ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record(_))) => {
                 self.output_buffer
                     .push(format!("started recording: {timestamp}"));
             }
-            ast::Function::Action(ast::Action::Continuous(
-                ast::ContinuousAction::StopRecord(_),
-            )) => {
+            ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::StopRecord(
+                _,
+            ))) => {
                 self.output_buffer
                     .push(format!("stopped recording: {timestamp}"));
             }
@@ -352,14 +357,12 @@ impl SsmileInterpreter {
                     camera_config: command.camera_config,
                     update_period: None,
                     loop_type: None,
-                    end_timestamp: None,
                     is_stop: true,
                 };
                 self.insert_command(stop_command);
             }
             Some(ast::Loop::ActionEveryFor { .. }) => {
-                if let (Some(period), Some(end_timestamp)) =
-                    (update_period, command.end_timestamp)
+                if let (Some(period), Some(end_timestamp)) = (update_period, command.end_timestamp)
                 {
                     let next_timestamp = command.timestamp + period;
                     if next_timestamp <= end_timestamp {
