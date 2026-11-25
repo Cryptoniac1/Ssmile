@@ -38,7 +38,7 @@ fn program_time() -> u64 {
 
 fn program_start_time() -> u64 {
     let start = START_TIME.get_or_init(current_time);
-     *start
+    *start
 }
 
 fn main() {

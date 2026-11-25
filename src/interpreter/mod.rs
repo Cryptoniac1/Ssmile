@@ -312,7 +312,7 @@ impl SsmileInterpreter {
     }
 
     fn execute(&mut self, command: Command) {
-        let timestamp = super::program_start_time();
+        let timestamp = super::current_time();
 
         if command.is_stop {
             let id = command.record_id;
@@ -320,8 +320,9 @@ impl SsmileInterpreter {
                 command.function,
                 ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record(_)))
             ) {
+                let (hours, minutes, seconds) = ast::timestamp_to_time(timestamp);
                 self.output_buffer.push(format!(
-                    "stopped recording id: {} at {timestamp}",
+                    "stopped recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
                     id.unwrap_or(0)
                 ));
             }
@@ -338,20 +339,30 @@ impl SsmileInterpreter {
                 };
                 self.output_buffer
                     .push(format!("{message}: at {timestamp}"));
+                let (hours, minutes, seconds) = ast::timestamp_to_time(timestamp);
+                self.output_buffer.push(format!(
+                    "{message} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}"
+                ));
             }
             ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record(_))) => {
                 // This should always be there for any ContinuousAction
                 let id = command.record_id.unwrap_or(0);
-                self.output_buffer
-                    .push(format!("started recording id: {} at {timestamp}", id));
+                let (hours, minutes, seconds) = ast::timestamp_to_time(timestamp);
+                self.output_buffer.push(format!(
+                    "started recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                    id
+                ));
             }
             ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::StopRecord(
                 _,
             ))) => {
                 // This should always be there for any ContinuousAction
                 let id = command.record_id.unwrap_or(0);
-                self.output_buffer
-                    .push(format!("started recording id: {} at {timestamp}", id));
+                let (hours, minutes, seconds) = ast::timestamp_to_time(timestamp);
+                self.output_buffer.push(format!(
+                    "started recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                    id
+                ));
             }
             ast::Function::Loop(_)
             | ast::Function::ScheduledAction { .. }
