@@ -198,6 +198,12 @@ fn unix_days_to_date(days: i64) -> (i64, u32, u32) {
     (year, month as u32, day as u32)
 }
 
+pub fn timestamp_to_time(timestamp: u64) -> (u64, u64, u64) {
+        let pst_timestamp = timestamp - 8 * 3600;
+        let seconds = pst_timestamp % 86400;
+        (seconds / 3600, (seconds % 3600) / 60, seconds % 60)
+}
+
 impl Config {
     pub fn new(save_directory: String) -> Self {
         Self {
