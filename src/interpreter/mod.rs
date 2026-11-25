@@ -239,7 +239,7 @@ impl SsmileInterpreter {
                     self.insert_command(command);
                 }
                 ast::Function::ScheduledAction { action, at } => {
-                    let timestamp = super::program_time() + at.time.to_seconds();
+                    let timestamp = super::program_start_time() + at.time.to_seconds();
                     let function = ast::Function::Action(action.clone());
                     let update_period = None;
                     let loop_type = None;
@@ -258,7 +258,7 @@ impl SsmileInterpreter {
                     self.insert_command(command);
                 }
                 ast::Function::ScheduledLoop { loop_type, at } => {
-                    let timestamp = super::program_time() + at.time.to_seconds();
+                    let timestamp = super::program_start_time() + at.time.to_seconds();
 
                     let (function, update_period) = match loop_type.clone() {
                         ast::Loop::StaticEvery {
@@ -312,7 +312,7 @@ impl SsmileInterpreter {
     }
 
     fn execute(&mut self, command: Command) {
-        let timestamp = super::program_time();
+        let timestamp = super::program_start_time();
 
         if command.is_stop {
             let id = command.record_id;

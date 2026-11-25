@@ -36,6 +36,11 @@ fn program_time() -> u64 {
     current_time() - start
 }
 
+fn program_start_time() -> u64 {
+    let start = START_TIME.get_or_init(current_time);
+     *start
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let _ = program_time();
