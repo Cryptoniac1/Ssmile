@@ -2,7 +2,10 @@ use super::ast;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fs;
+use std::io::Write;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
+use std::time::Duration;
 
 pub fn run_interpreter(args: Vec<String>) -> i32 {
     let Some(input_path) = args.get(2) else {
@@ -26,7 +29,7 @@ pub fn run_interpreter(args: Vec<String>) -> i32 {
         }
     };
 
-    let camera = ast::Camera::new(input_path, ast::Config::default(), program);
+    let camera = ast::Camera::new(input_path, ast::Config::default().with_port(9000), program);
     let mut interpreter = SsmileInterpreter::new();
     interpreter.insert_commands(camera);
     interpreter.interpret();
@@ -307,13 +310,20 @@ impl SsmileInterpreter {
             if super::current_time() >= self.current_commands[0].timestamp {
                 let command = self.current_commands.remove(0);
                 self.execute(command);
-                dbg!(&self.output_buffer.last());
             }
         }
     }
 
     fn execute(&mut self, command: Command) {
         let timestamp = super::current_time();
+
+        if let Err(error) = send_command(&command) {
+            eprintln!(
+                "Error: could not send command to {}:{}: {error}",
+                command.camera_config.ip(),
+                command.camera_config.port()
+            );
+        }
 
         if command.is_stop {
             let id = command.record_id;
@@ -440,4 +450,33 @@ impl SsmileInterpreter {
     pub fn output(&self) -> &[String] {
         &self.output_buffer
     }
+}
+
+fn send_command(command: &Command) -> std::io::Result<()> {
+    let ip = command.camera_config.ip();
+    let port = command.camera_config.port();
+
+    let mut message = format!(
+        "timestamp={} | function={:?} | camera_id={} | camera_config={:?} | is_stop={}",
+        command.timestamp,
+        command.function,
+        command.camera_id,
+        command.camera_config,
+        command.is_stop,
+    );
+    if let Some(id) = command.record_id {
+        message.push_str(&format!(" | record_id={id}"));
+    }
+    message.push('\n'); // newline-terminated so the receiver can read line by line
+
+    let address = (ip, port).to_socket_addrs()?.next().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("could not resolve {ip}:{port}"),
+        )
+    })?;
+
+    let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(2))?;
+    stream.write_all(message.as_bytes())?;
+    stream.flush()
 }

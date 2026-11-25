@@ -168,7 +168,7 @@ impl Default for Config {
 
         Self {
             save_directory: ".".to_string(),
-            name_format: "{year:04}-{month:02}-{day:02}-{timestamp}".to_string(),
+            name_format: "{year:04}-{month:02}-{day:02}-{timestamp}-{id}".to_string(),
             date: format!("{year:04}-{month:02}-{day:02}"),
             time: ClockTime {
                 hours: (seconds / 3600) as u32,
@@ -178,6 +178,16 @@ impl Default for Config {
             ip: "127.0.0.1".to_string(),
             port: DEFAULT_PORT,
         }
+    }
+}
+
+impl Config {
+    pub fn ip(&self) -> &str {
+        &self.ip
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
     }
 }
 
