@@ -46,6 +46,7 @@ pub fn run_interpreter(args: Vec<String>) -> i32 {
     0
 }
 
+#[derive(Debug, Clone)]
 struct Command {
     timestamp: u64,
     function: ast::Function,
@@ -54,6 +55,7 @@ struct Command {
     update_period: Option<ast::Time>,
     loop_type: Option<ast::Loop>,
     is_stop: bool,
+    record_id: Option<u64>,
 }
 
 impl PartialEq for Command {
@@ -77,18 +79,19 @@ impl Ord for Command {
 }
 
 pub struct SsmileInterpreter {
-    vars: HashSet<String>,
+    //vars: HashSet<String>,
     current_commands: Vec<Command>,
-    in_use_timestamps: Vec<u64>,
+    recording_id: u64,
     output_buffer: Vec<String>,
 }
 
 impl SsmileInterpreter {
     pub fn new() -> Self {
         Self {
-            vars: HashSet::new(),
+            //vars: HashSet::new(),
             current_commands: Vec::new(),
-            in_use_timestamps: Vec::new(),
+            recording_id: 1, // Start at 1, 0 means there was somehow a record without an id which
+            // should not be possible
             output_buffer: Vec::new(),
         }
     }
@@ -122,6 +125,7 @@ impl SsmileInterpreter {
                         update_period,
                         loop_type,
                         is_stop: false,
+                        record_id: None,
                     };
 
                     self.insert_command(command);
@@ -138,7 +142,7 @@ impl SsmileInterpreter {
                             let update_period = Some(e.clone());
 
                             let loop_type = Some(ast::Loop::StaticEvery {
-                                action: a.clone(),
+                                action: *a,
                                 every: e.clone(),
                             });
 
@@ -150,6 +154,7 @@ impl SsmileInterpreter {
                                 update_period,
                                 loop_type,
                                 is_stop: false,
+                                record_id: None,
                             };
                             self.insert_command(command);
                         }
@@ -177,7 +182,10 @@ impl SsmileInterpreter {
                                 update_period,
                                 loop_type,
                                 is_stop: false,
+                                record_id: Some(self.recording_id),
                             };
+
+                            self.recording_id += 1;
                             self.insert_command(command);
                         }
                         ast::Loop::ActionEveryFor {
@@ -201,8 +209,11 @@ impl SsmileInterpreter {
                                 camera_config: camera.config.clone(),
                                 update_period,
                                 loop_type,
+                                record_id: Some(self.recording_id),
                                 is_stop: false,
                             };
+
+                            self.recording_id += 1;
                             self.insert_command(command);
                         }
                     }
@@ -222,7 +233,9 @@ impl SsmileInterpreter {
                         update_period,
                         loop_type,
                         is_stop: false,
+                        record_id: Some(self.recording_id),
                     };
+                    self.recording_id += 1;
                     self.insert_command(command);
                 }
                 ast::Function::ScheduledAction { action, at } => {
@@ -239,7 +252,9 @@ impl SsmileInterpreter {
                         update_period,
                         loop_type,
                         is_stop: false,
+                        record_id: Some(self.recording_id),
                     };
+                    self.recording_id += 1;
                     self.insert_command(command);
                 }
                 ast::Function::ScheduledLoop { loop_type, at } => {
@@ -249,17 +264,11 @@ impl SsmileInterpreter {
                         ast::Loop::StaticEvery {
                             action: a,
                             every: e,
-                        } => (
-                            ast::Function::Action(ast::Action::Static(a.clone())),
-                            Some(e),
-                        ),
+                        } => (ast::Function::Action(ast::Action::Static(a)), Some(e)),
                         ast::Loop::ContinuousFor {
                             action: a,
                             duration: d,
-                        } => (
-                            ast::Function::Action(ast::Action::Continuous(a.clone())),
-                            Some(d),
-                        ),
+                        } => (ast::Function::Action(ast::Action::Continuous(a)), Some(d)),
                         ast::Loop::ActionEveryFor {
                             action: a,
                             every: e,
@@ -277,8 +286,10 @@ impl SsmileInterpreter {
                         update_period,
                         loop_type,
                         is_stop: false,
+                        record_id: Some(self.recording_id),
                     };
                     self.insert_command(command);
+                    self.recording_id += 1;
                 }
             }
         }
@@ -300,16 +311,19 @@ impl SsmileInterpreter {
         }
     }
 
-    pub fn execute(&mut self, command: Command) {
+    fn execute(&mut self, command: Command) {
         let timestamp = super::program_time();
 
         if command.is_stop {
+            let id = command.record_id;
             if matches!(
                 command.function,
                 ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record(_)))
             ) {
-                self.output_buffer
-                    .push(format!("stopped recording: {timestamp}"));
+                self.output_buffer.push(format!(
+                    "stopped recording id: {} at {timestamp}",
+                    id.unwrap_or(0)
+                ));
             }
             return;
         }
@@ -322,17 +336,22 @@ impl SsmileInterpreter {
                     ast::StaticAction::MicToggle => "toggled microphone",
                     ast::StaticAction::ToggleTimestamp => "toggled timestamp",
                 };
-                self.output_buffer.push(format!("{message}: {timestamp}"));
+                self.output_buffer
+                    .push(format!("{message}: at {timestamp}"));
             }
             ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record(_))) => {
+                // This should always be there for any ContinuousAction
+                let id = command.record_id.unwrap_or(0);
                 self.output_buffer
-                    .push(format!("started recording: {timestamp}"));
+                    .push(format!("started recording id: {} at {timestamp}", id));
             }
             ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::StopRecord(
                 _,
             ))) => {
+                // This should always be there for any ContinuousAction
+                let id = command.record_id.unwrap_or(0);
                 self.output_buffer
-                    .push(format!("stopped recording: {timestamp}"));
+                    .push(format!("started recording id: {} at {timestamp}", id));
             }
             ast::Function::Loop(_)
             | ast::Function::ScheduledAction { .. }
@@ -349,26 +368,52 @@ impl SsmileInterpreter {
                     self.insert_command(next_command);
                 }
             }
-            Some(ast::Loop::ContinuousFor { duration, .. }) => {
-                let stop_command = Command {
-                    timestamp: command.timestamp + duration.to_seconds(),
-                    function: command.function.clone(),
-                    camera_id: command.camera_id,
-                    camera_config: command.camera_config,
-                    update_period: None,
-                    loop_type: None,
-                    is_stop: true,
-                };
-                self.insert_command(stop_command);
+            Some(ast::Loop::ContinuousFor { .. }) => {
+                if let Some(period) = update_period {
+                    let mut next_command = command;
+                    next_command.timestamp += period;
+                    next_command.is_stop = true;
+                    self.insert_command(next_command);
+                }
             }
-            Some(ast::Loop::ActionEveryFor { .. }) => {
-                if let (Some(period), Some(end_timestamp)) = (update_period, command.end_timestamp)
-                {
-                    let next_timestamp = command.timestamp + period;
-                    if next_timestamp <= end_timestamp {
-                        let mut next_command = command;
-                        next_command.timestamp = next_timestamp;
-                        self.insert_command(next_command);
+            Some(ast::Loop::ActionEveryFor {
+                action,
+                duration,
+                every,
+            }) => {
+                match action {
+                    ast::Action::Continuous(_) => {
+                        // Insert the stop command in to the vector
+                        let mut stop_command = command.clone();
+                        stop_command.timestamp += duration.to_seconds();
+                        stop_command.is_stop = true;
+                        self.insert_command(stop_command);
+
+                        // Insert the next time it should run
+                        if let Some(period) = update_period {
+                            let mut next_command = command.clone();
+                            next_command.timestamp += period;
+                            next_command.record_id = Some(self.recording_id);
+                            self.recording_id += 1;
+                            self.insert_command(next_command);
+                        }
+                    }
+                    ast::Action::Static(_) => {
+                        if let Some(period) = update_period {
+                            let next_duration = ast::Time {
+                                value: duration.to_seconds() - period,
+                                unit: ast::TimeUnit::Seconds,
+                            };
+                            let mut next_command = command.clone();
+                            next_command.timestamp += period;
+                            let new_loop = ast::Loop::ActionEveryFor {
+                                action,
+                                duration: next_duration,
+                                every,
+                            };
+                            next_command.loop_type = Some(new_loop);
+                            self.insert_command(next_command);
+                        }
                     }
                 }
             }
