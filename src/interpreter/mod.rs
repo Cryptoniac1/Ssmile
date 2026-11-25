@@ -307,6 +307,7 @@ impl SsmileInterpreter {
             if super::current_time() >= self.current_commands[0].timestamp {
                 let command = self.current_commands.remove(0);
                 self.execute(command);
+                dbg!(&self.output_buffer.last());
             }
         }
     }
@@ -412,9 +413,13 @@ impl SsmileInterpreter {
                     ast::Action::Static(_) => {
                         if let Some(period) = update_period {
                             let next_duration = ast::Time {
-                                value: duration.to_seconds() - period,
+                                value: (duration.to_seconds().saturating_sub(period)),
                                 unit: ast::TimeUnit::Seconds,
                             };
+
+                            if next_duration.value == 0 {
+                                return;
+                            }
                             let mut next_command = command.clone();
                             next_command.timestamp += period;
                             let new_loop = ast::Loop::ActionEveryFor {
