@@ -1,17 +1,17 @@
 //! Abstract syntax tree for the Ssmile language grammar.
-/// A complete Ssmile program.
+/// A complete Ssmile program containing one or more camera programs.
 const DEFAULT_PORT: u16 = 8080;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
-    pub functions: Vec<Function>,
+    pub cameras: Vec<Camera>,
 }
 
 impl Program {
-    pub fn new(functions: Vec<Function>) -> Self {
-        Self { functions }
+    pub fn new(cameras: Vec<Camera>) -> Self {
+        Self { cameras }
     }
 
-    /// Parse a newline- or semicolon-separated Ssmile program.
+    /// Parse a Ssmile program containing camera blocks.
     pub fn parse(source: &str) -> Result<Self, ParseError> {
         parse_program(source)
     }
@@ -129,15 +129,15 @@ impl At {
 pub struct Camera {
     pub identifier: String,
     pub config: Config,
-    pub program: Program,
+    pub functions: Vec<Function>,
 }
 
 impl Camera {
-    pub fn new(identifier: impl Into<String>, config: Config, program: Program) -> Self {
+    pub fn new(identifier: impl Into<String>, config: Config, functions: Vec<Function>) -> Self {
         Self {
             identifier: identifier.into(),
             config,
-            program,
+            functions,
         }
     }
 }
@@ -562,6 +562,11 @@ fn parse_time_words(words: &[&str], line: usize) -> Result<Time, ParseError> {
 mod tests {
     use super::*;
 
+    fn parse_camera_functions(source: &str) -> Vec<Function> {
+        let source = format!("camera1(config1) {{\n{source}\n}}");
+        parse_program(&source).unwrap().cameras.remove(0).functions
+    }
+
     #[test]
     fn record_every_ten_minutes_for_three_seconds_builds_expected_ast() {
         let ast = Function::Loop(Loop::ActionEveryFor {
@@ -587,10 +592,10 @@ mod tests {
 
     #[test]
     fn parses_record_every_instruction() {
-        let parse_tree = parse_program("record(camera) every 5 seconds for 30 seconds").unwrap();
+        let functions = parse_camera_functions("record(camera) every 5 seconds for 30 seconds");
 
         assert_eq!(
-            parse_tree.functions,
+            functions,
             vec![Function::Loop(Loop::ActionEveryFor {
                 action: Action::Continuous(ContinuousAction::Record("camera".to_string())),
                 every: Time::new(5, TimeUnit::Seconds),
@@ -601,10 +606,10 @@ mod tests {
 
     #[test]
     fn parses_snapshot_at_instruction() {
-        let parse_tree = parse_program("snapshot at 10 seconds").unwrap();
+        let functions = parse_camera_functions("snapshot at 10 seconds");
 
         assert_eq!(
-            parse_tree.functions,
+            functions,
             vec![Function::ScheduledAction {
                 action: Action::Static(StaticAction::Snapshot),
                 at: At::new(Time::new(10, TimeUnit::Seconds), ""),
@@ -614,10 +619,10 @@ mod tests {
 
     #[test]
     fn parses_variable_record_actions() {
-        let parse_tree = parse_program("record(front) ; stop record(front)").unwrap();
+        let functions = parse_camera_functions("record(front) ; stop record(front)");
 
         assert_eq!(
-            parse_tree.functions,
+            functions,
             vec![
                 Function::Action(Action::Continuous(ContinuousAction::Record(
                     "front".to_string()
@@ -631,11 +636,11 @@ mod tests {
 
     #[test]
     fn parses_scheduled_loop() {
-        let parse_tree =
-            parse_program("record(front) every 5 seconds for 30 seconds at 10 seconds").unwrap();
+        let functions =
+            parse_camera_functions("record(front) every 5 seconds for 30 seconds at 10 seconds");
 
         assert_eq!(
-            parse_tree.functions,
+            functions,
             vec![Function::ScheduledLoop {
                 loop_type: Loop::ActionEveryFor {
                     action: Action::Continuous(ContinuousAction::Record("front".to_string())),

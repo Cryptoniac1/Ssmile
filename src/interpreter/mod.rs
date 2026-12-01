@@ -1,6 +1,5 @@
 use super::ast;
 use std::cmp::Ordering;
-use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -29,9 +28,16 @@ pub fn run_interpreter(args: Vec<String>) -> i32 {
         }
     };
 
-    let camera = ast::Camera::new(input_path, ast::Config::default().with_port(9000), program);
     let mut interpreter = SsmileInterpreter::new();
-    interpreter.insert_commands(camera);
+    let cameras = program
+        .cameras
+        .into_iter()
+        .map(|mut camera| {
+            camera.config = camera.config.with_port(9000);
+            camera
+        })
+        .collect();
+    interpreter.insert_commands(cameras);
     interpreter.interpret();
 
     let mut output_path = PathBuf::from(input_path);
@@ -111,8 +117,14 @@ impl SsmileInterpreter {
         self.current_commands.insert(pos, command);
     }
 
-    fn insert_commands(&mut self, camera: ast::Camera) {
-        for f in &camera.program.functions {
+    fn insert_commands(&mut self, cameras: Vec<ast::Camera>) {
+        for camera in cameras {
+            self.insert_camera_commands(camera);
+        }
+    }
+
+    fn insert_camera_commands(&mut self, camera: ast::Camera) {
+        for f in &camera.functions {
             match f {
                 ast::Function::Wait(time) => {
                     let timestamp = super::current_time();
@@ -333,7 +345,8 @@ impl SsmileInterpreter {
             ) {
                 let (hours, minutes, seconds) = ast::timestamp_to_time(timestamp);
                 self.output_buffer.push(format!(
-                    "stopped recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                    "{} stopped recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                    command.camera_id,
                     id.unwrap_or(0)
                 ));
             }
@@ -349,10 +362,11 @@ impl SsmileInterpreter {
                     ast::StaticAction::ToggleTimestamp => "toggled timestamp",
                 };
                 self.output_buffer
-                    .push(format!("{message}: at {timestamp}"));
+                    .push(format!("{} {message}: at {timestamp}", command.camera_id));
                 let (hours, minutes, seconds) = ast::timestamp_to_time(timestamp);
                 self.output_buffer.push(format!(
-                    "{message} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}"
+                    "{} {message} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                    command.camera_id
                 ));
             }
             ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record(_))) => {
@@ -360,7 +374,8 @@ impl SsmileInterpreter {
                 let id = command.record_id.unwrap_or(0);
                 let (hours, minutes, seconds) = ast::timestamp_to_time(timestamp);
                 self.output_buffer.push(format!(
-                    "started recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                    "{} started recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                    command.camera_id,
                     id
                 ));
             }
@@ -371,7 +386,8 @@ impl SsmileInterpreter {
                 let id = command.record_id.unwrap_or(0);
                 let (hours, minutes, seconds) = ast::timestamp_to_time(timestamp);
                 self.output_buffer.push(format!(
-                    "started recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                    "{} stopped recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                    command.camera_id,
                     id
                 ));
             }
