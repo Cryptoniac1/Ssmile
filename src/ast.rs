@@ -299,8 +299,91 @@ impl std::fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-/// Parse a Ssmile program into its parse tree.
+/// Parse a Ssmile program containing one or more `camera(config) { ... }` blocks.
+///
+/// Config references are accepted as placeholders; until config-file loading is
+/// implemented, each parsed camera uses `Config::default()`.
 pub fn parse_program(source: &str) -> Result<ParseTree, ParseError> {
+    let mut lines = source.lines().enumerate();
+    let mut cameras = Vec::new();
+
+    while let Some((line_index, line)) = lines.next() {
+        let header = line.trim();
+        if header.is_empty() {
+            continue;
+        }
+
+        let header_line = line_index + 1;
+        let identifier = parse_camera_header(header, header_line)?;
+        let mut body = String::new();
+        let mut closed = false;
+
+        for (_, body_line) in lines.by_ref() {
+            if body_line.trim() == "}" {
+                closed = true;
+                break;
+            }
+            body.push_str(body_line);
+            body.push('\n');
+        }
+
+        if !closed {
+            return Err(ParseError::new(
+                header_line,
+                "expected '}' to close camera block",
+            ));
+        }
+
+        let functions = parse_functions(&body).map_err(|mut error| {
+            error.line += header_line;
+            error
+        })?;
+        cameras.push(Camera::new(identifier, Config::default(), functions));
+    }
+
+    Ok(Program::new(cameras))
+}
+
+fn parse_camera_header(header: &str, line: usize) -> Result<String, ParseError> {
+    let Some(open_paren) = header.find('(') else {
+        return Err(ParseError::new(
+            line,
+            "expected camera declaration: <identifier>(<config>) {",
+        ));
+    };
+    let Some(close_paren) = header[open_paren + 1..].find(')') else {
+        return Err(ParseError::new(line, "expected ')' in camera declaration"));
+    };
+    let close_paren = open_paren + 1 + close_paren;
+
+    let identifier = header[..open_paren].trim();
+    let config_name = header[open_paren + 1..close_paren].trim();
+    let block_start = header[close_paren + 1..].trim();
+
+    if identifier.is_empty()
+        || !identifier
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        return Err(ParseError::new(line, "invalid camera identifier"));
+    }
+    if config_name.is_empty() {
+        return Err(ParseError::new(
+            line,
+            "expected a config name in parentheses",
+        ));
+    }
+    if block_start != "{" {
+        return Err(ParseError::new(
+            line,
+            "expected '{' after camera declaration",
+        ));
+    }
+
+    Ok(identifier.to_string())
+}
+
+fn parse_functions(source: &str) -> Result<Vec<Function>, ParseError> {
     let mut functions = Vec::new();
 
     for (index, line) in split_instructions(source).into_iter().enumerate() {
@@ -313,7 +396,7 @@ pub fn parse_program(source: &str) -> Result<ParseTree, ParseError> {
         functions.push(parse_function(instruction, line_number)?);
     }
 
-    Ok(ParseTree::new(functions))
+    Ok(functions)
 }
 
 fn split_instructions(source: &str) -> Vec<String> {
