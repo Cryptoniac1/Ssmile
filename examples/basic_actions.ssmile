@@ -1,3 +1,5 @@
-snapshot
-mic toggle
-toggle timestamp
+camera1(config1) {
+    snapshot
+    mic toggle
+    toggle timestamp
+}

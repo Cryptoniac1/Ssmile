@@ -496,3 +496,70 @@ fn send_command(command: &Command) -> std::io::Result<()> {
     stream.write_all(message.as_bytes())?;
     stream.flush()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::thread;
+
+    #[test]
+    fn interpreter_output_includes_camera_identifier() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut message = String::new();
+                stream.read_to_string(&mut message).unwrap();
+            }
+        });
+
+        let camera_config = || {
+            ast::Config::default()
+                .with_ip("127.0.0.1".to_string())
+                .with_port(port)
+        };
+        let camera1 = ast::Camera::new(
+            "camera1",
+            camera_config(),
+            vec![
+                ast::Function::Action(ast::Action::Static(ast::StaticAction::MicToggle)),
+                ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record(
+                    "front".to_string(),
+                ))),
+            ],
+        );
+        let camera2 = ast::Camera::new(
+            "camera2",
+            camera_config(),
+            vec![ast::Function::Action(ast::Action::Static(
+                ast::StaticAction::MicToggle,
+            ))],
+        );
+        let mut interpreter = SsmileInterpreter::new();
+        interpreter.insert_commands(vec![camera1, camera2]);
+        interpreter.interpret();
+        server.join().unwrap();
+
+        assert!(
+            interpreter
+                .output()
+                .iter()
+                .any(|line| line.starts_with("camera1 toggled microphone"))
+        );
+        assert!(
+            interpreter
+                .output()
+                .iter()
+                .any(|line| line.starts_with("camera1 started recording"))
+        );
+        assert!(
+            interpreter
+                .output()
+                .iter()
+                .any(|line| line.starts_with("camera2 toggled microphone"))
+        );
+    }
+}

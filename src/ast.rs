@@ -737,22 +737,70 @@ mod tests {
 
     #[test]
     fn parses_multiple_instructions_and_wait() {
-        let parse_tree = parse_program(
+        let functions = parse_camera_functions(
             "record(camera) every 5 seconds for 30 seconds\nsnapshot at 10 seconds\nwait 2 minutes",
-        )
-        .unwrap();
+        );
 
-        assert_eq!(parse_tree.functions.len(), 3);
+        assert_eq!(functions.len(), 3);
         assert_eq!(
-            parse_tree.functions[2],
+            functions[2],
             Function::Wait(Time::new(2, TimeUnit::Minutes))
         );
     }
 
     #[test]
-    fn rejects_unknown_time_unit() {
-        let error = parse_program("snapshot at 10 bananas").unwrap_err();
+    fn parses_multiple_camera_blocks() {
+        let program = parse_program(
+            "camera1(config1) {\n\
+             record(front) every 50 seconds for 20 seconds\n\
+             mic toggle\n\
+             }\n\
+             camera2(config2) {\n\
+             snapshot\n\
+             }",
+        )
+        .unwrap();
+
+        assert_eq!(program.cameras.len(), 2);
+        assert_eq!(program.cameras[0].identifier, "camera1");
+        assert_eq!(program.cameras[0].functions.len(), 2);
+        assert_eq!(
+            program.cameras[0].functions[0],
+            Function::Loop(Loop::ActionEveryFor {
+                action: Action::Continuous(ContinuousAction::Record("front".to_string())),
+                every: Time::new(50, TimeUnit::Seconds),
+                duration: Time::new(20, TimeUnit::Seconds),
+            })
+        );
+        assert_eq!(
+            program.cameras[0].functions[1],
+            Function::Action(Action::Static(StaticAction::MicToggle))
+        );
+        assert_eq!(program.cameras[1].identifier, "camera2");
+        assert_eq!(
+            program.cameras[1].functions,
+            vec![Function::Action(Action::Static(StaticAction::Snapshot))]
+        );
+    }
+
+    #[test]
+    fn rejects_unclosed_camera_block() {
+        let error = parse_program("camera1(config1) {\nsnapshot").unwrap_err();
         assert_eq!(error.line, 1);
+        assert!(error.message.contains("close camera block"));
+    }
+
+    #[test]
+    fn reports_body_parse_errors_at_the_source_line() {
+        let error = parse_program("camera1(config1) {\nunknown action\n}").unwrap_err();
+        assert_eq!(error.line, 2);
+        assert!(error.message.contains("unknown instruction"));
+    }
+
+    #[test]
+    fn rejects_unknown_time_unit() {
+        let error = parse_program("camera1(config1) {\nsnapshot at 10 bananas\n}").unwrap_err();
+        assert_eq!(error.line, 2);
         assert!(error.message.contains("unknown time unit"));
     }
 }

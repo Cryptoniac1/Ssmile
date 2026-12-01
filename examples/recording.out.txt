@@ -1,8 +1,8 @@
-started recording: 0
-stopped recording: 0
-started recording: 2
-stopped recording: 5
-started recording: 7
-started recording: 12
-started recording: 17
-started recording: 22
+camera1 started recording: 0
+camera1 stopped recording: 0
+camera1 started recording: 2
+camera1 stopped recording: 5
+camera1 started recording: 7
+camera1 started recording: 12
+camera1 started recording: 17
+camera1 started recording: 22

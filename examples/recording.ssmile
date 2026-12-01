@@ -1,6 +1,8 @@
-record(front) for 5 seconds
-record(back) every 2 seconds for 3 seconds at 2 seconds
-snapshot every 2 seconds for 30 s
-mic toggle every 2 seconds
-toggle timestamp every 3 seconds
-stop record(front)
+camera1(config1) {
+    record(front) for 5 seconds
+    record(back) every 2 seconds for 3 seconds at 2 seconds
+    snapshot every 2 seconds for 30 s
+    mic toggle every 2 seconds
+    toggle timestamp every 3 seconds
+    stop record(front)
+}
