@@ -189,6 +189,16 @@ impl Config {
     pub fn port(&self) -> u16 {
         self.port
     }
+
+    /// Check if two `Config` instances are equal.
+    pub fn equals(&self, other: &Self) -> bool {
+        self.save_directory == other.save_directory
+            && self.name_format == other.name_format
+            && self.date == other.date
+            && self.time == other.time
+            && self.ip == other.ip
+            && self.port == other.port
+    }
 }
 
 // Convert days since 1970-01-01 to Gregorian calendar date.
