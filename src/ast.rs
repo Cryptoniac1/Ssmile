@@ -1,6 +1,6 @@
 //! Abstract syntax tree for the Ssmile language grammar.
 /// A complete Ssmile program containing one or more camera programs.
-const DEFAULT_PORT: u16 = 8080;
+const DEFAULT_PORT: u16 = 9000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
     pub cameras: Vec<Camera>,
