@@ -849,6 +849,48 @@ mod tests {
     }
 
     #[test]
+    fn parses_inline_camera_config() {
+        let program = parse_program(
+            "camera1(ip = 127.0.0.0, port = 8080, savedir = ./save_clips/etc, nameformat = \"{id}-{timestamp}\") {\n}",
+        )
+        .unwrap();
+
+        let config = &program.cameras[0].config;
+        assert_eq!(config.ip(), "127.0.0.0");
+        assert_eq!(config.port(), 8080);
+        assert_eq!(config.save_directory, "./save_clips/etc");
+        assert_eq!(config.name_format, "{id}-{timestamp}");
+    }
+
+    #[test]
+    fn empty_camera_config_uses_defaults() {
+        let program = parse_program("camera1() {\n}").unwrap();
+
+        let config = &program.cameras[0].config;
+        assert_eq!(config.ip(), "127.0.0.1");
+        assert_eq!(config.port(), DEFAULT_PORT);
+        assert_eq!(config.save_directory, ".");
+    }
+
+    #[test]
+    fn unspecified_camera_config_fields_keep_their_defaults() {
+        let program = parse_program("camera1(port = 9001) {\n}").unwrap();
+
+        let config = &program.cameras[0].config;
+        assert_eq!(config.ip(), "127.0.0.1");
+        assert_eq!(config.port(), 9001);
+        assert_eq!(config.save_directory, ".");
+    }
+
+    #[test]
+    fn rejects_invalid_camera_config_values() {
+        let error = parse_program("camera1(port = invalid) {\n}").unwrap_err();
+
+        assert_eq!(error.line, 1);
+        assert!(error.message.contains("invalid port"));
+    }
+
+    #[test]
     fn rejects_unclosed_camera_block() {
         let error = parse_program("camera1(config1) {\nsnapshot").unwrap_err();
         assert_eq!(error.line, 1);
