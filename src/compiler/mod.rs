@@ -1,10 +1,13 @@
+use std::fs;
+use std::path::PathBuf;
+use super::ast;
+
+
 const PREFIX: &str = r#"
 use std::cmp::Ordering;
 use std::env;
-use std::fs;
 use std::io::Write;
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
 use std::process::exit;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -94,17 +97,43 @@ impl Ord for Command {
 "#;
 
 pub fn run_compiler(args: Vec<String>) -> i32 {
-    let mut code: i32 = 0;
-    // This is completely unimplemented as of yet
-    match args[2].as_str() {
-        "filler" => {
-            // this is to make cargo shut up
-            code = 1
+    let Some(input_path) = args.get(2) else {
+        eprintln!("Error: missing source file");
+        return 1;
+    };
+
+    let source = match fs::read_to_string(input_path) {
+        Ok(source) => source,
+        Err(error) => {
+            eprintln!("Error: could not read '{input_path}': {error}");
+            return 1;
         }
-        _ => {
-            println!("Error: Unknown file");
+    };
+
+    let program = match ast::parse_program(&source) {
+        Ok(program) => program,
+        Err(error) => {
+            eprintln!("Error: could not parse '{input_path}': {error}");
+            return 1;
         }
-    }
-    println!("Running the compiler");
-    code
+    };
+
+    let Some(timed_vector) = program_to_vector(program);
+
+    let mut output_path = PathBuf::from(input_path);
+    output_path.set_extension(".rs");
+
+    //let output = interpreter.output().join("\n");
+
+    //if let Err(error) = fs::write(&output_path, format!("{output}\n")) {
+    //    eprintln!(
+    //        "Error: could not write '{}': {error}",
+    //        output_path.display()
+    //    );
+    //    return 1;
+    //}
+
+    println!("Wrote rust code to {}", output_path.display());
+
+    0
 }
