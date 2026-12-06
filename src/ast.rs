@@ -310,9 +310,6 @@ impl std::fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 /// Parse a Ssmile program containing one or more `camera(config) { ... }` blocks.
-///
-/// Config references are accepted as placeholders; until config-file loading is
-/// implemented, each parsed camera uses `Config::default()`.
 pub fn parse_program(source: &str) -> Result<ParseTree, ParseError> {
     let mut lines = source.lines().enumerate();
     let mut cameras = Vec::new();
@@ -324,7 +321,7 @@ pub fn parse_program(source: &str) -> Result<ParseTree, ParseError> {
         }
 
         let header_line = line_index + 1;
-        let identifier = parse_camera_header(header, header_line)?;
+        let (identifier, config) = parse_camera_header(header, header_line)?;
         let mut body = String::new();
         let mut closed = false;
 
@@ -348,13 +345,13 @@ pub fn parse_program(source: &str) -> Result<ParseTree, ParseError> {
             error.line += header_line;
             error
         })?;
-        cameras.push(Camera::new(identifier, Config::default(), functions));
+        cameras.push(Camera::new(identifier, config, functions));
     }
 
     Ok(Program::new(cameras))
 }
 
-fn parse_camera_header(header: &str, line: usize) -> Result<String, ParseError> {
+fn parse_camera_header(header: &str, line: usize) -> Result<(String, Config), ParseError> {
     let Some(open_paren) = header.find('(') else {
         return Err(ParseError::new(
             line,
@@ -367,7 +364,7 @@ fn parse_camera_header(header: &str, line: usize) -> Result<String, ParseError> 
     let close_paren = open_paren + 1 + close_paren;
 
     let identifier = header[..open_paren].trim();
-    let config_name = header[open_paren + 1..close_paren].trim();
+    let config_source = header[open_paren + 1..close_paren].trim();
     let block_start = header[close_paren + 1..].trim();
 
     if identifier.is_empty()
@@ -377,12 +374,6 @@ fn parse_camera_header(header: &str, line: usize) -> Result<String, ParseError> 
     {
         return Err(ParseError::new(line, "invalid camera identifier"));
     }
-    if config_name.is_empty() {
-        return Err(ParseError::new(
-            line,
-            "expected a config name in parentheses",
-        ));
-    }
     if block_start != "{" {
         return Err(ParseError::new(
             line,
@@ -390,7 +381,71 @@ fn parse_camera_header(header: &str, line: usize) -> Result<String, ParseError> 
         ));
     }
 
-    Ok(identifier.to_string())
+    let config = parse_camera_config(config_source, line)?;
+    Ok((identifier.to_string(), config))
+}
+
+fn parse_camera_config(source: &str, line: usize) -> Result<Config, ParseError> {
+    let mut config = Config::default();
+    if source.is_empty() {
+        return Ok(config);
+    }
+
+    // Keep accepting legacy named config references, which currently use defaults.
+    if !source.contains('=') {
+        return Ok(config);
+    }
+
+    let mut seen = Vec::new();
+    for field in source.split(',') {
+        let Some((key, raw_value)) = field.split_once('=') else {
+            return Err(ParseError::new(
+                line,
+                format!("expected a config assignment in '{field}'"),
+            ));
+        };
+        let key = key.trim();
+        let value = raw_value.trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+            .unwrap_or(value);
+
+        if key.is_empty() || value.is_empty() {
+            return Err(ParseError::new(
+                line,
+                "config keys and values cannot be empty",
+            ));
+        }
+        if seen.contains(&key) {
+            return Err(ParseError::new(
+                line,
+                format!("duplicate config key '{key}'"),
+            ));
+        }
+        seen.push(key);
+
+        match key {
+            "ip" => {
+                value
+                    .parse::<std::net::IpAddr>()
+                    .map_err(|_| ParseError::new(line, format!("invalid IP address '{value}'")))?;
+                config.ip = value.to_string();
+            }
+            "port" => {
+                config.port = value
+                    .parse::<u16>()
+                    .map_err(|_| ParseError::new(line, format!("invalid port '{value}'")))?;
+            }
+            "savedir" => config.save_directory = value.to_string(),
+            "nameformat" => config.name_format = value.to_string(),
+            _ => {
+                return Err(ParseError::new(line, format!("unknown config key '{key}'")));
+            }
+        }
+    }
+
+    Ok(config)
 }
 
 fn parse_functions(source: &str) -> Result<Vec<Function>, ParseError> {

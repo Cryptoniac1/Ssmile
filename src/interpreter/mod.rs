@@ -29,15 +29,7 @@ pub fn run_interpreter(args: Vec<String>) -> i32 {
     };
 
     let mut interpreter = SsmileInterpreter::new();
-    let cameras = program
-        .cameras
-        .into_iter()
-        .map(|mut camera| {
-            camera.config = camera.config.with_port(9000);
-            camera
-        })
-        .collect();
-    interpreter.insert_commands(cameras);
+    interpreter.insert_commands(program.cameras);
     interpreter.interpret();
 
     let mut output_path = PathBuf::from(input_path);
