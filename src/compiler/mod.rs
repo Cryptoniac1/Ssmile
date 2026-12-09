@@ -1,8 +1,7 @@
-use std::fs;
-use std::cmp::Ordering;
-use std::path::PathBuf;
 use super::ast;
-
+use std::cmp::Ordering;
+use std::fs;
+use std::path::PathBuf;
 
 const PREFIX: &str = r#"
 use std::cmp::Ordering;
@@ -423,92 +422,90 @@ fn insert_commands(vec: &mut Vec<Command>, camera: ast::Camera, recording_id: &m
 
                 insert_command(vec, command);
             }
-            ast::Function::Loop(l) => {
-                match l {
-                    ast::Loop::StaticEvery {
-                        action: a,
-                        every: e,
-                    } => {
-                        let action = ast::Action::Static(*a);
-                        let function = ast::Function::Action(action);
-                        let timestamp = super::current_time();
-                        let update_period = Some(e.clone());
+            ast::Function::Loop(l) => match l {
+                ast::Loop::StaticEvery {
+                    action: a,
+                    every: e,
+                } => {
+                    let action = ast::Action::Static(*a);
+                    let function = ast::Function::Action(action);
+                    let timestamp = super::current_time();
+                    let update_period = Some(e.clone());
 
-                        let loop_type = Some(ast::Loop::StaticEvery {
-                            action: *a,
-                            every: e.clone(),
-                        });
+                    let loop_type = Some(ast::Loop::StaticEvery {
+                        action: *a,
+                        every: e.clone(),
+                    });
 
-                        let command = Command {
-                            timestamp,
-                            function,
-                            camera_id: camera.identifier.clone(),
-                            camera_config: camera.config.clone(),
-                            update_period,
-                            loop_type,
-                            is_stop: false,
-                            record_id: None,
-                        };
-                        insert_command(vec, command);
-                    }
-
-                    ast::Loop::ContinuousFor {
-                        action: a,
-                        duration: d,
-                    } => {
-                        let action = ast::Action::Continuous(a.clone());
-                        let function = ast::Function::Action(action);
-                        let timestamp = super::current_time();
-                        let update_period = Some(d.clone());
-                        let loop_type = Some(ast::Loop::ContinuousFor {
-                            action: a.clone(),
-                            duration: d.clone(),
-                        });
-
-                        let command = Command {
-                            timestamp,
-                            function,
-                            camera_id: camera.identifier.clone(),
-                            camera_config: camera.config.clone(),
-                            update_period,
-                            loop_type,
-                            is_stop: false,
-                            record_id: Some(*recording_id),
-                        };
-
-                        *recording_id += 1;
-                        insert_command(vec, command);
-                    }
-                    ast::Loop::ActionEveryFor {
-                        action: a,
-                        every: e,
-                        duration: d,
-                    } => {
-                        let function = ast::Function::Action(a.clone());
-                        let timestamp = super::current_time();
-                        let update_period = Some(e.clone());
-                        let loop_type = Some(ast::Loop::ActionEveryFor {
-                            action: a.clone(),
-                            duration: d.clone(),
-                            every: e.clone(),
-                        });
-
-                        let command = Command {
-                            timestamp,
-                            function,
-                            camera_id: camera.identifier.clone(),
-                            camera_config: camera.config.clone(),
-                            update_period,
-                            loop_type,
-                            record_id: Some(*recording_id),
-                            is_stop: false,
-                        };
-
-                        *recording_id += 1;
-                        insert_command(vec, command);
-                    }
+                    let command = Command {
+                        timestamp,
+                        function,
+                        camera_id: camera.identifier.clone(),
+                        camera_config: camera.config.clone(),
+                        update_period,
+                        loop_type,
+                        is_stop: false,
+                        record_id: None,
+                    };
+                    insert_command(vec, command);
                 }
-            }
+
+                ast::Loop::ContinuousFor {
+                    action: a,
+                    duration: d,
+                } => {
+                    let action = ast::Action::Continuous(a.clone());
+                    let function = ast::Function::Action(action);
+                    let timestamp = super::current_time();
+                    let update_period = Some(d.clone());
+                    let loop_type = Some(ast::Loop::ContinuousFor {
+                        action: a.clone(),
+                        duration: d.clone(),
+                    });
+
+                    let command = Command {
+                        timestamp,
+                        function,
+                        camera_id: camera.identifier.clone(),
+                        camera_config: camera.config.clone(),
+                        update_period,
+                        loop_type,
+                        is_stop: false,
+                        record_id: Some(*recording_id),
+                    };
+
+                    *recording_id += 1;
+                    insert_command(vec, command);
+                }
+                ast::Loop::ActionEveryFor {
+                    action: a,
+                    every: e,
+                    duration: d,
+                } => {
+                    let function = ast::Function::Action(a.clone());
+                    let timestamp = super::current_time();
+                    let update_period = Some(e.clone());
+                    let loop_type = Some(ast::Loop::ActionEveryFor {
+                        action: a.clone(),
+                        duration: d.clone(),
+                        every: e.clone(),
+                    });
+
+                    let command = Command {
+                        timestamp,
+                        function,
+                        camera_id: camera.identifier.clone(),
+                        camera_config: camera.config.clone(),
+                        update_period,
+                        loop_type,
+                        record_id: Some(*recording_id),
+                        is_stop: false,
+                    };
+
+                    *recording_id += 1;
+                    insert_command(vec, command);
+                }
+            },
 
             ast::Function::Action(action) => {
                 let timestamp = super::current_time();
@@ -697,17 +694,19 @@ fn compile(vec: Vec<Command>, recording_id: u64) -> String {
     }
 
     fn gen_config(config: &ast::Config) -> String {
-    let t = config.time();
-    format!(
-        "Config {{ save_directory: {}, name_format: {}, date: {}, \
+        let t = config.time();
+        format!(
+            "Config {{ save_directory: {}, name_format: {}, date: {}, \
          time: ClockTime {{ hours: {}, minutes: {}, seconds: {} }}, ip: {}, port: {} }}",
-        lit(config.save_directory()),
-        lit(config.name_format()),
-        lit(config.date()),
-        t.hours, t.minutes, t.seconds,
-        lit(config.ip()),
-        config.port()
-    )
+            lit(config.save_directory()),
+            lit(config.name_format()),
+            lit(config.date()),
+            t.hours,
+            t.minutes,
+            t.seconds,
+            lit(config.ip()),
+            config.port()
+        )
     }
 
     // ---- build the vector body ----
@@ -759,7 +758,10 @@ fn compile(vec: Vec<Command>, recording_id: u64) -> String {
 
     // Close the `vec![` opened at the end of PREFIX, then declare the recording counter.
     compiled_string.push_str("    ];\n");
-    compiled_string.push_str(&format!("    let mut recording_id: u64 = {};\n", recording_id));
+    compiled_string.push_str(&format!(
+        "    let mut recording_id: u64 = {};\n",
+        recording_id
+    ));
 
     compiled_string
 }
