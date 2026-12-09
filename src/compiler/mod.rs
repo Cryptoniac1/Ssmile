@@ -3,8 +3,7 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::PathBuf;
 
-const PREFIX: &str = r#"
-use std::cmp::Ordering;
+const PREFIX: &str = r#"use std::cmp::Ordering;
 use std::env;
 use std::io::Write;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -349,12 +348,151 @@ impl Ord for Command {
     }
 }
 
+fn execute(command: Command, commands: &mut Vec<Command>, recording_id: &mut u64) {
+    fn insert_command(vec: &mut Vec<Command>, command: Command) {
+        let pos = vec.partition_point(|c| c <= &command);
+        vec.insert(pos, command);
+    }
+
+    let timestamp = current_time();
+
+    if let Err(error) = send_command(&command) {
+        eprintln!(
+            "Error: could not send command to {}:{}: {error}",
+            command.camera_config.ip(),
+            command.camera_config.port()
+        );
+    }
+
+    if command.is_stop {
+        if matches!(
+            command.function,
+            Function::Action(Action::Continuous(ContinuousAction::Record(_)))
+        ) {
+            let (hours, minutes, seconds) = timestamp_to_time(timestamp);
+            println!(
+                "{} stopped recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                command.camera_id,
+                command.record_id.unwrap_or(0)
+            );
+        }
+        return;
+    }
+
+    match &command.function {
+        Function::Wait(_) => {}
+        Function::Action(Action::Static(action)) => {
+            let message = match action {
+                StaticAction::Snapshot => "took snapshot",
+                StaticAction::MicToggle => "toggled microphone",
+                StaticAction::ToggleTimestamp => "toggled timestamp",
+            };
+            let (hours, minutes, seconds) = timestamp_to_time(timestamp);
+            println!(
+                "{} {message} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                command.camera_id
+            );
+        }
+        Function::Action(Action::Continuous(ContinuousAction::Record(_))) => {
+            let (hours, minutes, seconds) = timestamp_to_time(timestamp);
+            println!(
+                "{} started recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                command.camera_id,
+                command.record_id.unwrap_or(0)
+            );
+        }
+        Function::Action(Action::Continuous(ContinuousAction::StopRecord(_))) => {
+            let (hours, minutes, seconds) = timestamp_to_time(timestamp);
+            println!(
+                "{} stopped recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
+                command.camera_id,
+                command.record_id.unwrap_or(0)
+            );
+        }
+        Function::Loop(_)
+        | Function::ScheduledAction { .. }
+        | Function::ScheduledLoop { .. } => {}
+    }
+
+    let update_period = command.update_period.as_ref().map(Time::to_seconds);
+
+    match command.loop_type.clone() {
+        Some(Loop::StaticEvery { .. }) => {
+            if let Some(period) = update_period {
+                let mut next_command = command;
+                next_command.timestamp += period;
+                insert_command(commands, next_command);
+            }
+        }
+        Some(Loop::ContinuousFor { .. }) => {
+            if let Some(period) = update_period {
+                let mut next_command = command;
+                next_command.timestamp += period;
+                next_command.is_stop = true;
+                insert_command(commands, next_command);
+            }
+        }
+        Some(Loop::ActionEveryFor {
+            action,
+            duration,
+            every,
+        }) => match action {
+            Action::Continuous(_) => {
+                // Schedule the stop
+                let mut stop_command = command.clone();
+                stop_command.timestamp += duration.to_seconds();
+                stop_command.is_stop = true;
+                insert_command(commands, stop_command);
+
+                // Schedule the next start
+                if let Some(period) = update_period {
+                    let mut next_command = command.clone();
+                    next_command.timestamp += period;
+                    next_command.record_id = Some(*recording_id);
+                    *recording_id += 1;
+                    insert_command(commands, next_command);
+                }
+            }
+            Action::Static(_) => {
+                if let Some(period) = update_period {
+                    let next_duration = Time {
+                        value: duration.to_seconds().saturating_sub(period),
+                        unit: TimeUnit::Seconds,
+                    };
+                    if next_duration.value == 0 {
+                        return;
+                    }
+                    let mut next_command = command.clone();
+                    next_command.timestamp += period;
+                    next_command.loop_type = Some(Loop::ActionEveryFor {
+                        action,
+                        duration: next_duration,
+                        every,
+                    });
+                    insert_command(commands, next_command);
+                }
+            }
+        },
+        None => {}
+    }
+}
+
 fn main() {
     let _ = program_start_time();
     let mut command_vector: Vec<Command> = vec![
 "#;
 
-const SUFFIX: &str = "\n}";
+const SUFFIX: &str = r#"
+    while !command_vector.is_empty() {
+        if current_time() >= command_vector[0].timestamp {
+            let command = command_vector.remove(0);
+            execute(command, &mut command_vector, &mut recording_id);
+        } else {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+"#;
 
 #[derive(Debug, Clone)]
 struct Command {
@@ -792,21 +930,20 @@ pub fn run_compiler(args: Vec<String>) -> i32 {
 
     let compiled_string: String = format!("{}{}{}", PREFIX, compile(timed_vector, last_id), SUFFIX);
 
-    print!("{}", compiled_string);
-    //let mut output_path = PathBuf::from(input_path);
-    //output_path.set_extension("rs");
+    let mut output_path = PathBuf::from(input_path);
+    output_path.set_extension("rs");
 
-    ////let output = interpreter.output().join("\n");
+    let output = compiled_string;
 
-    ////if let Err(error) = fs::write(&output_path, format!("{output}\n")) {
-    ////    eprintln!(
-    ////        "Error: could not write '{}': {error}",
-    ////        output_path.display()
-    ////    );
-    ////    return 1;
-    ////}
+    if let Err(error) = fs::write(&output_path, format!("{output}\n")) {
+        eprintln!(
+            "Error: could not write '{}': {error}",
+            output_path.display()
+        );
+        return 1;
+    }
 
-    //println!("Wrote rust code to {}", output_path.display());
+    println!("Wrote rust code to {}", output_path.display());
 
     0
 }
