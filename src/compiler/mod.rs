@@ -13,6 +13,7 @@ use std::process::exit;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+const DEFAULT_PORT: u16 = 9000;
 static START_TIME: OnceLock<u64> = OnceLock::new();
 
 // Return the current program running time in seconds
@@ -62,6 +63,25 @@ fn current_time() -> u64 {
         .duration_since(UNIX_EPOCH)
         .expect("Time went backwards")
         .as_secs()
+}
+
+
+pub type Int = u64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Time {
+    pub value: Int,
+    pub unit: TimeUnit,
+}
+
+impl Time {
+    pub fn to_seconds(&self) -> u64 {
+        match self.unit {
+            TimeUnit::Seconds => self.value,
+            TimeUnit::Minutes => self.value * 60,
+            TimeUnit::Hours => self.value * 3600,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,7 +187,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let timestamp = super::current_time();
+        let timestamp = current_time();
 
         // PST = UTC-8
         let pst_timestamp = timestamp - 8 * 3600;
@@ -331,10 +351,11 @@ impl Ord for Command {
 }
 
 fn main() {
+    let _ = program_start_time();
     let mut command_vector: Vec<Command> = vec![
 "#;
 
-const SUFFIX: &str = "";
+const SUFFIX: &str = "\n}";
 
 #[derive(Debug, Clone)]
 struct Command {
@@ -575,7 +596,172 @@ fn program_to_vector(program: &ast::Program) -> (Vec<Command>, u64) {
 }
 
 fn compile(vec: Vec<Command>, recording_id: u64) -> String {
-    "Placeholder".to_string()
+    // ---- helpers that render AST values as Rust expressions for the generated program ----
+
+    fn lit(s: &str) -> String {
+        // `{:?}` on a str yields a valid, properly escaped Rust string literal.
+        format!("{:?}.to_string()", s)
+    }
+
+    fn gen_unit(unit: ast::TimeUnit) -> &'static str {
+        match unit {
+            ast::TimeUnit::Seconds => "TimeUnit::Seconds",
+            ast::TimeUnit::Minutes => "TimeUnit::Minutes",
+            ast::TimeUnit::Hours => "TimeUnit::Hours",
+        }
+    }
+
+    fn gen_time(time: &ast::Time) -> String {
+        format!(
+            "Time {{ value: {}, unit: {} }}",
+            time.value,
+            gen_unit(time.unit)
+        )
+    }
+
+    fn gen_static(action: ast::StaticAction) -> &'static str {
+        match action {
+            ast::StaticAction::Snapshot => "StaticAction::Snapshot",
+            ast::StaticAction::MicToggle => "StaticAction::MicToggle",
+            ast::StaticAction::ToggleTimestamp => "StaticAction::ToggleTimestamp",
+        }
+    }
+
+    fn gen_continuous(action: &ast::ContinuousAction) -> String {
+        match action {
+            ast::ContinuousAction::Record(name) => {
+                format!("ContinuousAction::Record({})", lit(name))
+            }
+            ast::ContinuousAction::StopRecord(name) => {
+                format!("ContinuousAction::StopRecord({})", lit(name))
+            }
+        }
+    }
+
+    fn gen_action(action: &ast::Action) -> String {
+        match action {
+            ast::Action::Static(a) => format!("Action::Static({})", gen_static(*a)),
+            ast::Action::Continuous(a) => format!("Action::Continuous({})", gen_continuous(a)),
+        }
+    }
+
+    fn gen_loop(l: &ast::Loop) -> String {
+        match l {
+            ast::Loop::StaticEvery { action, every } => format!(
+                "Loop::StaticEvery {{ action: {}, every: {} }}",
+                gen_static(*action),
+                gen_time(every)
+            ),
+            ast::Loop::ContinuousFor { action, duration } => format!(
+                "Loop::ContinuousFor {{ action: {}, duration: {} }}",
+                gen_continuous(action),
+                gen_time(duration)
+            ),
+            ast::Loop::ActionEveryFor {
+                action,
+                every,
+                duration,
+            } => format!(
+                "Loop::ActionEveryFor {{ action: {}, every: {}, duration: {} }}",
+                gen_action(action),
+                gen_time(every),
+                gen_time(duration)
+            ),
+        }
+    }
+
+    fn gen_at(at: &ast::At) -> String {
+        format!(
+            "At {{ time: {}, identifier: {} }}",
+            gen_time(&at.time),
+            lit(&at.identifier)
+        )
+    }
+
+    fn gen_function(function: &ast::Function) -> String {
+        match function {
+            ast::Function::Wait(t) => format!("Function::Wait({})", gen_time(t)),
+            ast::Function::Loop(l) => format!("Function::Loop({})", gen_loop(l)),
+            ast::Function::Action(a) => format!("Function::Action({})", gen_action(a)),
+            ast::Function::ScheduledAction { action, at } => format!(
+                "Function::ScheduledAction {{ action: {}, at: {} }}",
+                gen_action(action),
+                gen_at(at)
+            ),
+            ast::Function::ScheduledLoop { loop_type, at } => format!(
+                "Function::ScheduledLoop {{ loop_type: {}, at: {} }}",
+                gen_loop(loop_type),
+                gen_at(at)
+            ),
+        }
+    }
+
+    fn gen_config(config: &ast::Config) -> String {
+    let t = config.time();
+    format!(
+        "Config {{ save_directory: {}, name_format: {}, date: {}, \
+         time: ClockTime {{ hours: {}, minutes: {}, seconds: {} }}, ip: {}, port: {} }}",
+        lit(config.save_directory()),
+        lit(config.name_format()),
+        lit(config.date()),
+        t.hours, t.minutes, t.seconds,
+        lit(config.ip()),
+        config.port()
+    )
+    }
+
+    // ---- build the vector body ----
+
+    // The vector is already sorted by timestamp. Timestamps were computed against the
+    // compiler's clock, so emit them as offsets from the earliest command, anchored to the
+    // generated program's own start time.
+    let base = vec.first().map(|c| c.timestamp).unwrap_or(0);
+
+    let mut compiled_string = String::new();
+
+    for command in &vec {
+        let offset = command.timestamp.saturating_sub(base);
+
+        let update_period = match &command.update_period {
+            Some(t) => format!("Some({})", gen_time(t)),
+            None => "None".to_string(),
+        };
+        let loop_type = match &command.loop_type {
+            Some(l) => format!("Some({})", gen_loop(l)),
+            None => "None".to_string(),
+        };
+        let record_id = match command.record_id {
+            Some(id) => format!("Some({id})"),
+            None => "None".to_string(),
+        };
+
+        compiled_string.push_str(&format!(
+            "        Command {{\n\
+             \x20           timestamp: program_start_time() + {},\n\
+             \x20           function: {},\n\
+             \x20           camera_id: {},\n\
+             \x20           camera_config: {},\n\
+             \x20           update_period: {},\n\
+             \x20           loop_type: {},\n\
+             \x20           is_stop: {},\n\
+             \x20           record_id: {},\n\
+             \x20       }},\n",
+            offset,
+            gen_function(&command.function),
+            lit(&command.camera_id),
+            gen_config(&command.camera_config),
+            update_period,
+            loop_type,
+            command.is_stop,
+            record_id,
+        ));
+    }
+
+    // Close the `vec![` opened at the end of PREFIX, then declare the recording counter.
+    compiled_string.push_str("    ];\n");
+    compiled_string.push_str(&format!("    let mut recording_id: u64 = {};\n", recording_id));
+
+    compiled_string
 }
 
 pub fn run_compiler(args: Vec<String>) -> i32 {
@@ -604,20 +790,21 @@ pub fn run_compiler(args: Vec<String>) -> i32 {
 
     let compiled_string: String = format!("{}{}{}", PREFIX, compile(timed_vector, last_id), SUFFIX);
 
-    let mut output_path = PathBuf::from(input_path);
-    output_path.set_extension(".rs");
+    print!("{}", compiled_string);
+    //let mut output_path = PathBuf::from(input_path);
+    //output_path.set_extension("rs");
 
-    //let output = interpreter.output().join("\n");
+    ////let output = interpreter.output().join("\n");
 
-    //if let Err(error) = fs::write(&output_path, format!("{output}\n")) {
-    //    eprintln!(
-    //        "Error: could not write '{}': {error}",
-    //        output_path.display()
-    //    );
-    //    return 1;
-    //}
+    ////if let Err(error) = fs::write(&output_path, format!("{output}\n")) {
+    ////    eprintln!(
+    ////        "Error: could not write '{}': {error}",
+    ////        output_path.display()
+    ////    );
+    ////    return 1;
+    ////}
 
-    println!("Wrote rust code to {}", output_path.display());
+    //println!("Wrote rust code to {}", output_path.display());
 
     0
 }
