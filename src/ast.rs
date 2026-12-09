@@ -199,6 +199,11 @@ impl Config {
             && self.ip == other.ip
             && self.port == other.port
     }
+
+    pub fn save_directory(&self) -> &str { &self.save_directory }
+    pub fn name_format(&self) -> &str { &self.name_format }
+    pub fn date(&self) -> &str { &self.date }
+    pub fn time(&self) -> ClockTime { self.time }
 }
 
 // Convert days since 1970-01-01 to Gregorian calendar date.
