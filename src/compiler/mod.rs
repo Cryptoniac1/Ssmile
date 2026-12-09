@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_PORT: u16 = 9000;
+const RECORDING_CLIP_SECONDS: u64 = 5 * 60;
 static START_TIME: OnceLock<u64> = OnceLock::new();
 
 // Return the current program running time in seconds
@@ -109,8 +110,7 @@ pub enum Action {
 /// `continuous`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContinuousAction {
-    Record(String),
-    StopRecord(String),
+    Record,
 }
 
 /// `static`.
@@ -128,6 +128,7 @@ pub enum Loop {
         action: StaticAction,
         every: Time,
     },
+    Continuous,
     ContinuousFor {
         action: ContinuousAction,
         duration: Time,
@@ -367,7 +368,7 @@ fn execute(command: Command, commands: &mut Vec<Command>, recording_id: &mut u64
     if command.is_stop {
         if matches!(
             command.function,
-            Function::Action(Action::Continuous(ContinuousAction::Record(_)))
+            Function::Action(Action::Continuous(ContinuousAction::Record))
         ) {
             let (hours, minutes, seconds) = timestamp_to_time(timestamp);
             println!(
@@ -393,18 +394,10 @@ fn execute(command: Command, commands: &mut Vec<Command>, recording_id: &mut u64
                 command.camera_id
             );
         }
-        Function::Action(Action::Continuous(ContinuousAction::Record(_))) => {
+        Function::Action(Action::Continuous(ContinuousAction::Record)) => {
             let (hours, minutes, seconds) = timestamp_to_time(timestamp);
             println!(
                 "{} started recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
-                command.camera_id,
-                command.record_id.unwrap_or(0)
-            );
-        }
-        Function::Action(Action::Continuous(ContinuousAction::StopRecord(_))) => {
-            let (hours, minutes, seconds) = timestamp_to_time(timestamp);
-            println!(
-                "{} stopped recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
                 command.camera_id,
                 command.record_id.unwrap_or(0)
             );
@@ -424,11 +417,39 @@ fn execute(command: Command, commands: &mut Vec<Command>, recording_id: &mut u64
                 insert_command(commands, next_command);
             }
         }
-        Some(Loop::ContinuousFor { .. }) => {
-            if let Some(period) = update_period {
+        Some(Loop::Continuous) => {
+            let mut stop_command = command.clone();
+            stop_command.timestamp += RECORDING_CLIP_SECONDS;
+            stop_command.is_stop = true;
+            insert_command(commands, stop_command);
+
+            let mut next_command = command;
+            next_command.timestamp += RECORDING_CLIP_SECONDS;
+            next_command.record_id = Some(*recording_id);
+            *recording_id += 1;
+            insert_command(commands, next_command);
+        }
+        Some(Loop::ContinuousFor { action, duration }) => {
+            let remaining = duration.to_seconds();
+            let clip_duration = remaining.min(RECORDING_CLIP_SECONDS);
+
+            let mut stop_command = command.clone();
+            stop_command.timestamp += clip_duration;
+            stop_command.is_stop = true;
+            insert_command(commands, stop_command);
+
+            if remaining > RECORDING_CLIP_SECONDS {
                 let mut next_command = command;
-                next_command.timestamp += period;
-                next_command.is_stop = true;
+                next_command.timestamp += RECORDING_CLIP_SECONDS;
+                next_command.record_id = Some(*recording_id);
+                *recording_id += 1;
+                next_command.loop_type = Some(Loop::ContinuousFor {
+                    action,
+                    duration: Time {
+                        value: remaining - RECORDING_CLIP_SECONDS,
+                        unit: TimeUnit::Seconds,
+                    },
+                });
                 insert_command(commands, next_command);
             }
         }
@@ -438,13 +459,30 @@ fn execute(command: Command, commands: &mut Vec<Command>, recording_id: &mut u64
             every,
         }) => match action {
             Action::Continuous(_) => {
-                // Schedule the stop
+                let remaining = duration.to_seconds();
+                let clip_duration = remaining.min(RECORDING_CLIP_SECONDS);
+
                 let mut stop_command = command.clone();
-                stop_command.timestamp += duration.to_seconds();
+                stop_command.timestamp += clip_duration;
                 stop_command.is_stop = true;
                 insert_command(commands, stop_command);
 
-                // Schedule the next start
+                if remaining > RECORDING_CLIP_SECONDS {
+                    let mut continuation = command.clone();
+                    continuation.timestamp += RECORDING_CLIP_SECONDS;
+                    continuation.record_id = Some(*recording_id);
+                    *recording_id += 1;
+                    continuation.loop_type = Some(Loop::ContinuousFor {
+                        action: ContinuousAction::Record,
+                        duration: Time {
+                            value: remaining - RECORDING_CLIP_SECONDS,
+                            unit: TimeUnit::Seconds,
+                        },
+                    });
+                    continuation.update_period = None;
+                    insert_command(commands, continuation);
+                }
+
                 if let Some(period) = update_period {
                     let mut next_command = command.clone();
                     next_command.timestamp += period;
@@ -588,6 +626,23 @@ fn insert_commands(vec: &mut Vec<Command>, camera: ast::Camera, recording_id: &m
                     insert_command(vec, command);
                 }
 
+                ast::Loop::Continuous => {
+                    let function = ast::Function::Action(ast::Action::Continuous(
+                        ast::ContinuousAction::Record,
+                    ));
+                    let command = Command {
+                        timestamp: super::current_time(),
+                        function,
+                        camera_id: camera.identifier.clone(),
+                        camera_config: camera.config.clone(),
+                        update_period: None,
+                        loop_type: Some(ast::Loop::Continuous),
+                        is_stop: false,
+                        record_id: Some(*recording_id),
+                    };
+                    *recording_id += 1;
+                    insert_command(vec, command);
+                }
                 ast::Loop::ContinuousFor {
                     action: a,
                     duration: d,
@@ -595,7 +650,7 @@ fn insert_commands(vec: &mut Vec<Command>, camera: ast::Camera, recording_id: &m
                     let action = ast::Action::Continuous(a.clone());
                     let function = ast::Function::Action(action);
                     let timestamp = super::current_time();
-                    let update_period = Some(d.clone());
+                    let update_period = None;
                     let loop_type = Some(ast::Loop::ContinuousFor {
                         action: a.clone(),
                         duration: d.clone(),
@@ -691,10 +746,16 @@ fn insert_commands(vec: &mut Vec<Command>, camera: ast::Camera, recording_id: &m
                         action: a,
                         every: e,
                     } => (ast::Function::Action(ast::Action::Static(a)), Some(e)),
+                    ast::Loop::Continuous => (
+                        ast::Function::Action(ast::Action::Continuous(
+                            ast::ContinuousAction::Record,
+                        )),
+                        None,
+                    ),
                     ast::Loop::ContinuousFor {
                         action: a,
-                        duration: d,
-                    } => (ast::Function::Action(ast::Action::Continuous(a)), Some(d)),
+                        duration: _,
+                    } => (ast::Function::Action(ast::Action::Continuous(a)), None),
                     ast::Loop::ActionEveryFor {
                         action: a,
                         every: e,
@@ -764,12 +825,7 @@ fn compile(vec: Vec<Command>, recording_id: u64) -> String {
 
     fn gen_continuous(action: &ast::ContinuousAction) -> String {
         match action {
-            ast::ContinuousAction::Record(name) => {
-                format!("ContinuousAction::Record({})", lit(name))
-            }
-            ast::ContinuousAction::StopRecord(name) => {
-                format!("ContinuousAction::StopRecord({})", lit(name))
-            }
+            ast::ContinuousAction::Record => "ContinuousAction::Record".to_string(),
         }
     }
 
@@ -787,6 +843,7 @@ fn compile(vec: Vec<Command>, recording_id: u64) -> String {
                 gen_static(*action),
                 gen_time(every)
             ),
+            ast::Loop::Continuous => "Loop::Continuous".to_string(),
             ast::Loop::ContinuousFor { action, duration } => format!(
                 "Loop::ContinuousFor {{ action: {}, duration: {} }}",
                 gen_continuous(action),

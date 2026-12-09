@@ -1,14 +1,14 @@
 camera1(ip = 192.168.0.37, port = 8080) {
     mic toggle
     snapshot every 15 seconds
-    record(cam) every 45 s for 1 minute
-    record(forever) at 4 s
+    record every 45 s for 1 minute
+    record at 4 s
 }
 
 camera2(ip = 192.168.0.34, port = 8080, savedir = ./camera2/, nameformat = "{id}-{timestamp}") {
     mic toggle
     toggle timestamp
-    record(cam) every 30 seconds for 10 s 
-    record(forever) at 15 seconds
+    record every 30 seconds for 10 s 
+    record at 15 seconds
     snapshot every 15 seconds
 }

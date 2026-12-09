@@ -71,8 +71,7 @@ pub enum Action {
 /// `continuous`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContinuousAction {
-    Record(String),
-    StopRecord(String),
+    Record,
 }
 
 /// `static`.
@@ -90,6 +89,7 @@ pub enum Loop {
         action: StaticAction,
         every: Time,
     },
+    Continuous,
     ContinuousFor {
         action: ContinuousAction,
         duration: Time,
@@ -610,13 +610,20 @@ fn parse_function(instruction: &str, line: usize) -> Result<Function, ParseError
             let time = parse_time_words(&words[at_index + 1..], line)?;
             let identifier = words[at_index + 3..].join(" ");
 
-            return Ok(Function::ScheduledAction {
-                action,
-                at: At::new(time, identifier),
+            let at = At::new(time, identifier);
+            return Ok(match action {
+                Action::Continuous(_) => Function::ScheduledLoop {
+                    loop_type: Loop::Continuous,
+                    at,
+                },
+                action => Function::ScheduledAction { action, at },
             });
         }
 
-        return Ok(Function::Action(action));
+        return Ok(match action {
+            Action::Continuous(_) => Function::Loop(Loop::Continuous),
+            action => Function::Action(action),
+        });
     }
 
     Err(ParseError::new(
@@ -655,25 +662,8 @@ fn parse_action_words(words: &[&str]) -> Option<Action> {
         .chars()
         .filter(|character| !character.is_whitespace())
         .collect::<String>();
-    if let Some(variable) = compact
-        .strip_prefix("record(")
-        .and_then(|value| value.strip_suffix(')'))
-    {
-        if !variable.is_empty() {
-            return Some(Action::Continuous(ContinuousAction::Record(
-                variable.to_string(),
-            )));
-        }
-    }
-    if let Some(variable) = compact
-        .strip_prefix("stoprecord(")
-        .and_then(|value| value.strip_suffix(')'))
-    {
-        if !variable.is_empty() {
-            return Some(Action::Continuous(ContinuousAction::StopRecord(
-                variable.to_string(),
-            )));
-        }
+    if compact == "record" {
+        return Some(Action::Continuous(ContinuousAction::Record));
     }
     if joined == "snapshot" || joined.starts_with("snapshot ") {
         return Some(Action::Static(StaticAction::Snapshot));
@@ -731,13 +721,13 @@ mod tests {
     #[test]
     fn record_every_ten_minutes_for_three_seconds_builds_expected_ast() {
         let ast = Function::Loop(Loop::ActionEveryFor {
-            action: Action::Continuous(ContinuousAction::Record("camera".to_string())),
+            action: Action::Continuous(ContinuousAction::Record),
             every: Time::new(10, TimeUnit::Minutes),
             duration: Time::new(3, TimeUnit::Seconds),
         });
 
         let expected = Function::Loop(Loop::ActionEveryFor {
-            action: Action::Continuous(ContinuousAction::Record("camera".to_string())),
+            action: Action::Continuous(ContinuousAction::Record),
             every: Time {
                 value: 10,
                 unit: TimeUnit::Minutes,
@@ -753,12 +743,12 @@ mod tests {
 
     #[test]
     fn parses_record_every_instruction() {
-        let functions = parse_camera_functions("record(camera) every 5 seconds for 30 seconds");
+        let functions = parse_camera_functions("record every 5 seconds for 30 seconds");
 
         assert_eq!(
             functions,
             vec![Function::Loop(Loop::ActionEveryFor {
-                action: Action::Continuous(ContinuousAction::Record("camera".to_string())),
+                action: Action::Continuous(ContinuousAction::Record),
                 every: Time::new(5, TimeUnit::Seconds),
                 duration: Time::new(30, TimeUnit::Seconds),
             })]
@@ -779,32 +769,45 @@ mod tests {
     }
 
     #[test]
-    fn parses_variable_record_actions() {
-        let functions = parse_camera_functions("record(front) ; stop record(front)");
-
+    fn parses_continuous_record() {
         assert_eq!(
-            functions,
-            vec![
-                Function::Action(Action::Continuous(ContinuousAction::Record(
-                    "front".to_string()
-                ))),
-                Function::Action(Action::Continuous(ContinuousAction::StopRecord(
-                    "front".to_string()
-                ))),
-            ]
+            parse_camera_functions("record"),
+            vec![Function::Loop(Loop::Continuous)]
+        );
+    }
+
+    #[test]
+    fn parses_record_for_a_limited_duration() {
+        assert_eq!(
+            parse_camera_functions("record for 6 minutes"),
+            vec![Function::Loop(Loop::ContinuousFor {
+                action: ContinuousAction::Record,
+                duration: Time::new(6, TimeUnit::Minutes),
+            })]
+        );
+    }
+
+    #[test]
+    fn schedules_continuous_record() {
+        assert_eq!(
+            parse_camera_functions("record at 10 seconds"),
+            vec![Function::ScheduledLoop {
+                loop_type: Loop::Continuous,
+                at: At::new(Time::new(10, TimeUnit::Seconds), ""),
+            }]
         );
     }
 
     #[test]
     fn parses_scheduled_loop() {
         let functions =
-            parse_camera_functions("record(front) every 5 seconds for 30 seconds at 10 seconds");
+            parse_camera_functions("record every 5 seconds for 30 seconds at 10 seconds");
 
         assert_eq!(
             functions,
             vec![Function::ScheduledLoop {
                 loop_type: Loop::ActionEveryFor {
-                    action: Action::Continuous(ContinuousAction::Record("front".to_string())),
+                    action: Action::Continuous(ContinuousAction::Record),
                     every: Time::new(5, TimeUnit::Seconds),
                     duration: Time::new(30, TimeUnit::Seconds),
                 },
@@ -816,7 +819,7 @@ mod tests {
     #[test]
     fn parses_multiple_instructions_and_wait() {
         let functions = parse_camera_functions(
-            "record(camera) every 5 seconds for 30 seconds\nsnapshot at 10 seconds\nwait 2 minutes",
+            "record every 5 seconds for 30 seconds\nsnapshot at 10 seconds\nwait 2 minutes",
         );
 
         assert_eq!(functions.len(), 3);
@@ -830,7 +833,7 @@ mod tests {
     fn parses_multiple_camera_blocks() {
         let program = parse_program(
             "camera1(config1) {\n\
-             record(front) every 50 seconds for 20 seconds\n\
+             record every 50 seconds for 20 seconds\n\
              mic toggle\n\
              }\n\
              camera2(config2) {\n\
@@ -845,7 +848,7 @@ mod tests {
         assert_eq!(
             program.cameras[0].functions[0],
             Function::Loop(Loop::ActionEveryFor {
-                action: Action::Continuous(ContinuousAction::Record("front".to_string())),
+                action: Action::Continuous(ContinuousAction::Record),
                 every: Time::new(50, TimeUnit::Seconds),
                 duration: Time::new(20, TimeUnit::Seconds),
             })

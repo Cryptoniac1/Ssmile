@@ -96,7 +96,6 @@ enum Action {
     MicToggle,
     ToggleTimestamp,
     Record,
-    StopRecord,
 }
 
 impl Action {
@@ -107,8 +106,7 @@ impl Action {
             "Action(Static(Snapshot))" => Some(Self::Snapshot),
             "Action(Static(MicToggle))" => Some(Self::MicToggle),
             "Action(Static(ToggleTimestamp))" => Some(Self::ToggleTimestamp),
-            _ if f.starts_with("Action(Continuous(Record(") => Some(Self::Record),
-            _ if f.starts_with("Action(Continuous(StopRecord(") => Some(Self::StopRecord),
+            "Action(Continuous(Record))" => Some(Self::Record),
             _ if f.starts_with("Wait(") => Some(Self::Wait),
             _ => None,
         }
@@ -133,9 +131,8 @@ impl State {
                 self.at_time(msg),
                 save_path(msg, msg.timestamp, "png")
             )),
-            // The interpreter marks the end of a timed recording as a Record with is_stop.
+            // The interpreter marks clip boundaries as Record commands with is_stop.
             Action::Record if msg.is_stop => Some(self.stopped(msg)),
-            Action::StopRecord => Some(self.stopped(msg)),
             Action::Record => {
                 if let Some(id) = msg.record_id {
                     self.recordings.insert(id, msg.timestamp);
@@ -369,8 +366,7 @@ mod tests {
     const TS: u64 = 1_795_573_080;
     const DEFAULT_FORMAT: &str = "{year:04}-{month:02}-{day:02}-{timestamp}";
 
-    const RECORD: &str = r#"Action(Continuous(Record("front")))"#;
-    const STOP_RECORD: &str = r#"Action(Continuous(StopRecord("front")))"#;
+    const RECORD: &str = "Action(Continuous(Record))";
     const SNAPSHOT: &str = "Action(Static(Snapshot))";
     const MIC: &str = "Action(Static(MicToggle))";
     const TIMESTAMP: &str = "Action(Static(ToggleTimestamp))";
@@ -410,7 +406,7 @@ mod tests {
     }
 
     #[test]
-    fn record_and_stop_with_everything_off() {
+    fn record_clip_closed_with_everything_off() {
         let mut s = State::default();
         assert_eq!(
             send(&mut s, RECORD, false, Some(3)).unwrap(),
@@ -439,7 +435,7 @@ mod tests {
             format!("started recording id: 4 with audio at time: {TS}")
         );
         assert_eq!(
-            send(&mut s, STOP_RECORD, false, Some(4)).unwrap(),
+            send(&mut s, RECORD, true, Some(4)).unwrap(),
             format!(
                 "stopped recording id: 4 with mic at time: {TS} saving to out/2026-11-24-{TS}.mp4"
             )
@@ -452,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn stop_uses_the_start_time_for_the_file_name() {
+    fn clip_end_uses_the_start_time_for_the_file_name() {
         let mut s = State::default();
         send_at(&mut s, RECORD, TS, false, Some(9));
         let out = send_at(&mut s, RECORD, TS + 30, true, Some(9)).unwrap();

@@ -6,6 +6,8 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::time::Duration;
 
+const RECORDING_CLIP_SECONDS: u64 = 5 * 60;
+
 pub fn run_interpreter(args: Vec<String>) -> i32 {
     let Some(input_path) = args.get(2) else {
         eprintln!("Error: missing source file");
@@ -137,94 +139,107 @@ impl SsmileInterpreter {
 
                     self.insert_command(command);
                 }
-                ast::Function::Loop(l) => {
-                    match l {
-                        ast::Loop::StaticEvery {
-                            action: a,
-                            every: e,
-                        } => {
-                            let action = ast::Action::Static(*a);
-                            let function = ast::Function::Action(action);
-                            let timestamp = super::current_time();
-                            let update_period = Some(e.clone());
+                ast::Function::Loop(l) => match l {
+                    ast::Loop::StaticEvery {
+                        action: a,
+                        every: e,
+                    } => {
+                        let action = ast::Action::Static(*a);
+                        let function = ast::Function::Action(action);
+                        let timestamp = super::current_time();
+                        let update_period = Some(e.clone());
 
-                            let loop_type = Some(ast::Loop::StaticEvery {
-                                action: *a,
-                                every: e.clone(),
-                            });
+                        let loop_type = Some(ast::Loop::StaticEvery {
+                            action: *a,
+                            every: e.clone(),
+                        });
 
-                            let command = Command {
-                                timestamp,
-                                function,
-                                camera_id: camera.identifier.clone(),
-                                camera_config: camera.config.clone(),
-                                update_period,
-                                loop_type,
-                                is_stop: false,
-                                record_id: None,
-                            };
-                            self.insert_command(command);
-                        }
-
-                        ast::Loop::ContinuousFor {
-                            action: a,
-                            duration: d,
-                        } => {
-                            // TODO ensure that ContinuousFor puts the opposite version in when
-                            // executed
-                            let action = ast::Action::Continuous(a.clone());
-                            let function = ast::Function::Action(action);
-                            let timestamp = super::current_time();
-                            let update_period = Some(d.clone());
-                            let loop_type = Some(ast::Loop::ContinuousFor {
-                                action: a.clone(),
-                                duration: d.clone(),
-                            });
-
-                            let command = Command {
-                                timestamp,
-                                function,
-                                camera_id: camera.identifier.clone(),
-                                camera_config: camera.config.clone(),
-                                update_period,
-                                loop_type,
-                                is_stop: false,
-                                record_id: Some(self.recording_id),
-                            };
-
-                            self.recording_id += 1;
-                            self.insert_command(command);
-                        }
-                        ast::Loop::ActionEveryFor {
-                            action: a,
-                            every: e,
-                            duration: d,
-                        } => {
-                            let function = ast::Function::Action(a.clone());
-                            let timestamp = super::current_time();
-                            let update_period = Some(e.clone());
-                            let loop_type = Some(ast::Loop::ActionEveryFor {
-                                action: a.clone(),
-                                duration: d.clone(),
-                                every: e.clone(),
-                            });
-
-                            let command = Command {
-                                timestamp,
-                                function,
-                                camera_id: camera.identifier.clone(),
-                                camera_config: camera.config.clone(),
-                                update_period,
-                                loop_type,
-                                record_id: Some(self.recording_id),
-                                is_stop: false,
-                            };
-
-                            self.recording_id += 1;
-                            self.insert_command(command);
-                        }
+                        let command = Command {
+                            timestamp,
+                            function,
+                            camera_id: camera.identifier.clone(),
+                            camera_config: camera.config.clone(),
+                            update_period,
+                            loop_type,
+                            is_stop: false,
+                            record_id: None,
+                        };
+                        self.insert_command(command);
                     }
-                }
+
+                    ast::Loop::Continuous => {
+                        let function = ast::Function::Action(ast::Action::Continuous(
+                            ast::ContinuousAction::Record,
+                        ));
+                        let command = Command {
+                            timestamp: super::current_time(),
+                            function,
+                            camera_id: camera.identifier.clone(),
+                            camera_config: camera.config.clone(),
+                            update_period: None,
+                            loop_type: Some(ast::Loop::Continuous),
+                            is_stop: false,
+                            record_id: Some(self.recording_id),
+                        };
+                        self.recording_id += 1;
+                        self.insert_command(command);
+                    }
+                    ast::Loop::ContinuousFor {
+                        action: a,
+                        duration: d,
+                    } => {
+                        let action = ast::Action::Continuous(a.clone());
+                        let function = ast::Function::Action(action);
+                        let timestamp = super::current_time();
+                        let update_period = None;
+                        let loop_type = Some(ast::Loop::ContinuousFor {
+                            action: a.clone(),
+                            duration: d.clone(),
+                        });
+
+                        let command = Command {
+                            timestamp,
+                            function,
+                            camera_id: camera.identifier.clone(),
+                            camera_config: camera.config.clone(),
+                            update_period,
+                            loop_type,
+                            is_stop: false,
+                            record_id: Some(self.recording_id),
+                        };
+
+                        self.recording_id += 1;
+                        self.insert_command(command);
+                    }
+                    ast::Loop::ActionEveryFor {
+                        action: a,
+                        every: e,
+                        duration: d,
+                    } => {
+                        let function = ast::Function::Action(a.clone());
+                        let timestamp = super::current_time();
+                        let update_period = Some(e.clone());
+                        let loop_type = Some(ast::Loop::ActionEveryFor {
+                            action: a.clone(),
+                            duration: d.clone(),
+                            every: e.clone(),
+                        });
+
+                        let command = Command {
+                            timestamp,
+                            function,
+                            camera_id: camera.identifier.clone(),
+                            camera_config: camera.config.clone(),
+                            update_period,
+                            loop_type,
+                            record_id: Some(self.recording_id),
+                            is_stop: false,
+                        };
+
+                        self.recording_id += 1;
+                        self.insert_command(command);
+                    }
+                },
 
                 ast::Function::Action(action) => {
                     let timestamp = super::current_time();
@@ -272,10 +287,16 @@ impl SsmileInterpreter {
                             action: a,
                             every: e,
                         } => (ast::Function::Action(ast::Action::Static(a)), Some(e)),
+                        ast::Loop::Continuous => (
+                            ast::Function::Action(ast::Action::Continuous(
+                                ast::ContinuousAction::Record,
+                            )),
+                            None,
+                        ),
                         ast::Loop::ContinuousFor {
                             action: a,
-                            duration: d,
-                        } => (ast::Function::Action(ast::Action::Continuous(a)), Some(d)),
+                            duration: _,
+                        } => (ast::Function::Action(ast::Action::Continuous(a)), None),
                         ast::Loop::ActionEveryFor {
                             action: a,
                             every: e,
@@ -314,6 +335,8 @@ impl SsmileInterpreter {
             if super::current_time() >= self.current_commands[0].timestamp {
                 let command = self.current_commands.remove(0);
                 self.execute(command);
+            } else {
+                std::thread::sleep(Duration::from_millis(10));
             }
         }
     }
@@ -333,7 +356,7 @@ impl SsmileInterpreter {
             let id = command.record_id;
             if matches!(
                 command.function,
-                ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record(_)))
+                ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record))
             ) {
                 let (hours, minutes, seconds) = ast::timestamp_to_time(timestamp);
                 self.output_buffer.push(format!(
@@ -361,24 +384,12 @@ impl SsmileInterpreter {
                     command.camera_id
                 ));
             }
-            ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record(_))) => {
+            ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record)) => {
                 // This should always be there for any ContinuousAction
                 let id = command.record_id.unwrap_or(0);
                 let (hours, minutes, seconds) = ast::timestamp_to_time(timestamp);
                 self.output_buffer.push(format!(
                     "{} started recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
-                    command.camera_id,
-                    id
-                ));
-            }
-            ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::StopRecord(
-                _,
-            ))) => {
-                // This should always be there for any ContinuousAction
-                let id = command.record_id.unwrap_or(0);
-                let (hours, minutes, seconds) = ast::timestamp_to_time(timestamp);
-                self.output_buffer.push(format!(
-                    "{} stopped recording id: {} at {hours:02}:{minutes:02}:{seconds:02} timestamp: {timestamp}",
                     command.camera_id,
                     id
                 ));
@@ -398,11 +409,39 @@ impl SsmileInterpreter {
                     self.insert_command(next_command);
                 }
             }
-            Some(ast::Loop::ContinuousFor { .. }) => {
-                if let Some(period) = update_period {
+            Some(ast::Loop::Continuous) => {
+                let mut stop_command = command.clone();
+                stop_command.timestamp += RECORDING_CLIP_SECONDS;
+                stop_command.is_stop = true;
+                self.insert_command(stop_command);
+
+                let mut next_command = command;
+                next_command.timestamp += RECORDING_CLIP_SECONDS;
+                next_command.record_id = Some(self.recording_id);
+                self.recording_id += 1;
+                self.insert_command(next_command);
+            }
+            Some(ast::Loop::ContinuousFor { action, duration }) => {
+                let remaining = duration.to_seconds();
+                let clip_duration = remaining.min(RECORDING_CLIP_SECONDS);
+
+                let mut stop_command = command.clone();
+                stop_command.timestamp += clip_duration;
+                stop_command.is_stop = true;
+                self.insert_command(stop_command);
+
+                if remaining > RECORDING_CLIP_SECONDS {
                     let mut next_command = command;
-                    next_command.timestamp += period;
-                    next_command.is_stop = true;
+                    next_command.timestamp += RECORDING_CLIP_SECONDS;
+                    next_command.record_id = Some(self.recording_id);
+                    self.recording_id += 1;
+                    next_command.loop_type = Some(ast::Loop::ContinuousFor {
+                        action,
+                        duration: ast::Time {
+                            value: remaining - RECORDING_CLIP_SECONDS,
+                            unit: ast::TimeUnit::Seconds,
+                        },
+                    });
                     self.insert_command(next_command);
                 }
             }
@@ -410,47 +449,62 @@ impl SsmileInterpreter {
                 action,
                 duration,
                 every,
-            }) => {
-                match action {
-                    ast::Action::Continuous(_) => {
-                        // Insert the stop command in to the vector
-                        let mut stop_command = command.clone();
-                        stop_command.timestamp += duration.to_seconds();
-                        stop_command.is_stop = true;
-                        self.insert_command(stop_command);
+            }) => match action {
+                ast::Action::Continuous(_) => {
+                    let remaining = duration.to_seconds();
+                    let clip_duration = remaining.min(RECORDING_CLIP_SECONDS);
 
-                        // Insert the next time it should run
-                        if let Some(period) = update_period {
-                            let mut next_command = command.clone();
-                            next_command.timestamp += period;
-                            next_command.record_id = Some(self.recording_id);
-                            self.recording_id += 1;
-                            self.insert_command(next_command);
-                        }
-                    }
-                    ast::Action::Static(_) => {
-                        if let Some(period) = update_period {
-                            let next_duration = ast::Time {
-                                value: (duration.to_seconds().saturating_sub(period)),
+                    let mut stop_command = command.clone();
+                    stop_command.timestamp += clip_duration;
+                    stop_command.is_stop = true;
+                    self.insert_command(stop_command);
+
+                    if remaining > RECORDING_CLIP_SECONDS {
+                        let mut continuation = command.clone();
+                        continuation.timestamp += RECORDING_CLIP_SECONDS;
+                        continuation.record_id = Some(self.recording_id);
+                        self.recording_id += 1;
+                        continuation.loop_type = Some(ast::Loop::ContinuousFor {
+                            action: ast::ContinuousAction::Record,
+                            duration: ast::Time {
+                                value: remaining - RECORDING_CLIP_SECONDS,
                                 unit: ast::TimeUnit::Seconds,
-                            };
+                            },
+                        });
+                        continuation.update_period = None;
+                        self.insert_command(continuation);
+                    }
 
-                            if next_duration.value == 0 {
-                                return;
-                            }
-                            let mut next_command = command.clone();
-                            next_command.timestamp += period;
-                            let new_loop = ast::Loop::ActionEveryFor {
-                                action,
-                                duration: next_duration,
-                                every,
-                            };
-                            next_command.loop_type = Some(new_loop);
-                            self.insert_command(next_command);
-                        }
+                    if let Some(period) = update_period {
+                        let mut next_command = command.clone();
+                        next_command.timestamp += period;
+                        next_command.record_id = Some(self.recording_id);
+                        self.recording_id += 1;
+                        self.insert_command(next_command);
                     }
                 }
-            }
+                ast::Action::Static(_) => {
+                    if let Some(period) = update_period {
+                        let next_duration = ast::Time {
+                            value: (duration.to_seconds().saturating_sub(period)),
+                            unit: ast::TimeUnit::Seconds,
+                        };
+
+                        if next_duration.value == 0 {
+                            return;
+                        }
+                        let mut next_command = command.clone();
+                        next_command.timestamp += period;
+                        let new_loop = ast::Loop::ActionEveryFor {
+                            action,
+                            duration: next_duration,
+                            every,
+                        };
+                        next_command.loop_type = Some(new_loop);
+                        self.insert_command(next_command);
+                    }
+                }
+            },
             None => {}
         }
     }
@@ -501,7 +555,7 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = thread::spawn(move || {
-            for _ in 0..3 {
+            for _ in 0..4 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut message = String::new();
                 stream.read_to_string(&mut message).unwrap();
@@ -518,9 +572,10 @@ mod tests {
             camera_config(),
             vec![
                 ast::Function::Action(ast::Action::Static(ast::StaticAction::MicToggle)),
-                ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record(
-                    "front".to_string(),
-                ))),
+                ast::Function::Loop(ast::Loop::ContinuousFor {
+                    action: ast::ContinuousAction::Record,
+                    duration: ast::Time::new(1, ast::TimeUnit::Seconds),
+                }),
             ],
         );
         let camera2 = ast::Camera::new(
@@ -552,6 +607,88 @@ mod tests {
                 .output()
                 .iter()
                 .any(|line| line.starts_with("camera2 toggled microphone"))
+        );
+    }
+
+    #[test]
+    fn continuous_record_schedules_the_next_clip_and_returns() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut message = String::new();
+            stream.read_to_string(&mut message).unwrap();
+        });
+
+        let camera = ast::Camera::new(
+            "camera1",
+            ast::Config::default()
+                .with_ip("127.0.0.1".to_string())
+                .with_port(port),
+            vec![ast::Function::Loop(ast::Loop::Continuous)],
+        );
+        let mut interpreter = SsmileInterpreter::new();
+        interpreter.insert_commands(vec![camera]);
+        let first_clip = interpreter.current_commands.remove(0);
+        let clip_start = first_clip.timestamp;
+        interpreter.execute(first_clip);
+        server.join().unwrap();
+
+        assert_eq!(interpreter.current_commands.len(), 2);
+        let clip_end = &interpreter.current_commands[0];
+        let next_clip = &interpreter.current_commands[1];
+        assert!(clip_end.is_stop);
+        assert_eq!(clip_end.timestamp, clip_start + RECORDING_CLIP_SECONDS);
+        assert_eq!(clip_end.record_id, Some(1));
+        assert!(!next_clip.is_stop);
+        assert_eq!(next_clip.timestamp, clip_start + RECORDING_CLIP_SECONDS);
+        assert_eq!(next_clip.record_id, Some(2));
+        assert_eq!(next_clip.loop_type, Some(ast::Loop::Continuous));
+    }
+
+    #[test]
+    fn limited_recording_is_split_into_unique_five_minute_clips() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut message = String::new();
+            stream.read_to_string(&mut message).unwrap();
+        });
+
+        let timestamp = super::super::current_time();
+        let mut interpreter = SsmileInterpreter::new();
+        interpreter.recording_id = 2;
+        interpreter.execute(Command {
+            timestamp,
+            function: ast::Function::Action(ast::Action::Continuous(ast::ContinuousAction::Record)),
+            camera_id: "camera1".to_string(),
+            camera_config: ast::Config::default()
+                .with_ip("127.0.0.1".to_string())
+                .with_port(port),
+            update_period: None,
+            loop_type: Some(ast::Loop::ContinuousFor {
+                action: ast::ContinuousAction::Record,
+                duration: ast::Time::new(7, ast::TimeUnit::Minutes),
+            }),
+            is_stop: false,
+            record_id: Some(1),
+        });
+        server.join().unwrap();
+
+        assert_eq!(interpreter.current_commands.len(), 2);
+        assert!(interpreter.current_commands[0].is_stop);
+        assert_eq!(interpreter.current_commands[0].timestamp, timestamp + 300);
+        assert_eq!(interpreter.current_commands[0].record_id, Some(1));
+        assert!(!interpreter.current_commands[1].is_stop);
+        assert_eq!(interpreter.current_commands[1].timestamp, timestamp + 300);
+        assert_eq!(interpreter.current_commands[1].record_id, Some(2));
+        assert_eq!(
+            interpreter.current_commands[1].loop_type,
+            Some(ast::Loop::ContinuousFor {
+                action: ast::ContinuousAction::Record,
+                duration: ast::Time::new(120, ast::TimeUnit::Seconds),
+            })
         );
     }
 }
