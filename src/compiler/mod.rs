@@ -3,6 +3,8 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::PathBuf;
 
+#[cfg(test)] mod test;
+
 const PREFIX: &str = r#"use std::cmp::Ordering;
 use std::env;
 use std::io::Write;
