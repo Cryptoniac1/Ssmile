@@ -18,29 +18,29 @@ continuous. Static actions execute a single time, and are often for
 configuration, but can be for single time things such as taking a photo. The
 only continuous action currently is record.
 
-+------------------+------------+-------------------------------------------+
+
 | Action keyword   | Type       | Effect                                    |
-+------------------+------------+-------------------------------------------+
-|        |            | record indefinitely on the camera         |
-|        |            | The reference interpreter, and compiler   |
-| record | continuous | create 5 minute clips with this, however, |
-|        |            | this is considered undefined and other    |
-|        |            | implementations may vary                  |
-+------------------+------------+-------------------------------------------+
-| screenshot | static | Take a photo using the camera |
-+------------------+------------+-------------------------------------------+
+|------------------|------------|-------------------------------------------|
+|                  |            | record indefinitely on the camera         |
+|                  |            | The reference interpreter, and compiler   |
+| record           | continuous | create 5 minute clips with this, however, |
+|                  |            | this is considered undefined and other    |
+|                  |            | implementations may vary                  |
+|------------------|------------|-------------------------------------------|
+| screenshot       | static     | Take a photo using the camera             |
+|------------------|------------|-------------------------------------------|
 |                  |            | Toggle the mic on the camera, while       |
 |                  |            | It is undefined what happens on the first |
 | mic toggle       | static     | call, the reference interpreter and       |
 |                  |            | compiler simply toggle the mic on/off     |
 |                  |            | regardless of current state               |
-+------------------+------------+-------------------------------------------+
+|------------------|------------|-------------------------------------------|
 |                  |            | Toggle the mic on the camera, while       |
 |                  |            | It is undefined what happens on the first |
 | timestamp toggle | static     | call, the reference interpreter and       |
 |                  |            | compiler simply toggle the mic on/off     |
 |                  |            | regardless of current state               |
-+------------------+------------+-------------------------------------------+
+|------------------|------------|-------------------------------------------|
 
 Along with you can run them in loops or on schedules the relevant keywords are:
 
