@@ -8,7 +8,10 @@ use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 // ---------------------------------------------------------------- helpers
 
 fn secs(value: u64) -> ast::Time {
-    ast::Time { value, unit: ast::TimeUnit::Seconds }
+    ast::Time {
+        value,
+        unit: ast::TimeUnit::Seconds,
+    }
 }
 
 fn config() -> ast::Config {
@@ -77,7 +80,10 @@ fn immediate_action_is_stamped_now_and_takes_an_id() {
     let c = &commands[0];
     assert!((before..=after).contains(&c.timestamp));
     assert_eq!(c.function, ast::Function::Action(RECORD));
-    assert_eq!((c.camera_id.as_str(), c.record_id, c.is_stop), ("cam1", Some(0), false));
+    assert_eq!(
+        (c.camera_id.as_str(), c.record_id, c.is_stop),
+        ("cam1", Some(0), false)
+    );
     assert_eq!((&c.update_period, &c.loop_type), (&None, &None));
     assert_eq!(c.camera_config, config());
     assert_eq!(next_id, 1);
@@ -94,13 +100,19 @@ fn wait_takes_no_id() {
 /// Pins CURRENT behaviour: `wait` does not delay the functions after it.
 #[test]
 fn wait_does_not_delay_following_functions() {
-    let (commands, _) = run(vec![ast::Function::Wait(secs(3600)), ast::Function::Action(SNAPSHOT)]);
+    let (commands, _) = run(vec![
+        ast::Function::Wait(secs(3600)),
+        ast::Function::Action(SNAPSHOT),
+    ]);
     assert!(commands[1].timestamp - commands[0].timestamp < 5);
 }
 
 #[test]
 fn static_every_becomes_a_repeating_action_without_an_id() {
-    let loop_type = ast::Loop::StaticEvery { action: ast::StaticAction::Snapshot, every: secs(7) };
+    let loop_type = ast::Loop::StaticEvery {
+        action: ast::StaticAction::Snapshot,
+        every: secs(7),
+    };
     let (commands, next_id) = run(vec![ast::Function::Loop(loop_type.clone())]);
 
     assert_eq!(commands[0].function, ast::Function::Action(SNAPSHOT));
@@ -114,12 +126,23 @@ fn static_every_becomes_a_repeating_action_without_an_id() {
 fn recording_loops_start_a_recording_with_an_id() {
     let loops = [
         ast::Loop::Continuous,
-        ast::Loop::ContinuousFor { action: ast::ContinuousAction::Record, duration: secs(9) },
-        ast::Loop::ActionEveryFor { action: RECORD, every: secs(60), duration: secs(9) },
+        ast::Loop::ContinuousFor {
+            action: ast::ContinuousAction::Record,
+            duration: secs(9),
+        },
+        ast::Loop::ActionEveryFor {
+            action: RECORD,
+            every: secs(60),
+            duration: secs(9),
+        },
     ];
     for loop_type in loops {
         let (commands, next_id) = run(vec![ast::Function::Loop(loop_type.clone())]);
-        assert_eq!(commands[0].function, ast::Function::Action(RECORD), "{loop_type:?}");
+        assert_eq!(
+            commands[0].function,
+            ast::Function::Action(RECORD),
+            "{loop_type:?}"
+        );
         assert_eq!(commands[0].loop_type, Some(loop_type.clone()));
         assert_eq!(commands[0].record_id, Some(0));
         assert_eq!(next_id, 1);
@@ -128,25 +151,75 @@ fn recording_loops_start_a_recording_with_an_id() {
 
 #[test]
 fn scheduled_action_is_relative_to_program_start() {
-    let at = ast::At::new(ast::Time { value: 2, unit: ast::TimeUnit::Minutes }, "t");
-    let (commands, _) = run(vec![ast::Function::ScheduledAction { action: SNAPSHOT, at }]);
-    assert_eq!(commands[0].timestamp, super::super::program_start_time() + 120);
+    let at = ast::At::new(
+        ast::Time {
+            value: 2,
+            unit: ast::TimeUnit::Minutes,
+        },
+        "t",
+    );
+    let (commands, _) = run(vec![ast::Function::ScheduledAction {
+        action: SNAPSHOT,
+        at,
+    }]);
+    assert_eq!(
+        commands[0].timestamp,
+        super::super::program_start_time() + 120
+    );
     assert_eq!(commands[0].function, ast::Function::Action(SNAPSHOT));
 }
 
 #[test]
 fn scheduled_loops_map_to_their_action_and_period() {
     let cases = [
-        (ast::Loop::StaticEvery { action: ast::StaticAction::Snapshot, every: secs(4) }, SNAPSHOT, Some(secs(4))),
+        (
+            ast::Loop::StaticEvery {
+                action: ast::StaticAction::Snapshot,
+                every: secs(4),
+            },
+            SNAPSHOT,
+            Some(secs(4)),
+        ),
         (ast::Loop::Continuous, RECORD, None),
-        (ast::Loop::ContinuousFor { action: ast::ContinuousAction::Record, duration: secs(9) }, RECORD, None),
-        (ast::Loop::ActionEveryFor { action: SNAPSHOT, every: secs(2), duration: secs(8) }, SNAPSHOT, Some(secs(2))),
+        (
+            ast::Loop::ContinuousFor {
+                action: ast::ContinuousAction::Record,
+                duration: secs(9),
+            },
+            RECORD,
+            None,
+        ),
+        (
+            ast::Loop::ActionEveryFor {
+                action: SNAPSHOT,
+                every: secs(2),
+                duration: secs(8),
+            },
+            SNAPSHOT,
+            Some(secs(2)),
+        ),
     ];
     for (loop_type, action, period) in cases {
-        let at = ast::At::new(ast::Time { value: 1, unit: ast::TimeUnit::Hours }, "t");
-        let (commands, _) = run(vec![ast::Function::ScheduledLoop { loop_type: loop_type.clone(), at }]);
-        assert_eq!(commands[0].timestamp, super::super::program_start_time() + 3600);
-        assert_eq!(commands[0].function, ast::Function::Action(action), "{loop_type:?}");
+        let at = ast::At::new(
+            ast::Time {
+                value: 1,
+                unit: ast::TimeUnit::Hours,
+            },
+            "t",
+        );
+        let (commands, _) = run(vec![ast::Function::ScheduledLoop {
+            loop_type: loop_type.clone(),
+            at,
+        }]);
+        assert_eq!(
+            commands[0].timestamp,
+            super::super::program_start_time() + 3600
+        );
+        assert_eq!(
+            commands[0].function,
+            ast::Function::Action(action),
+            "{loop_type:?}"
+        );
         assert_eq!(commands[0].update_period, period);
         assert_eq!(commands[0].loop_type, Some(loop_type));
     }
@@ -160,7 +233,10 @@ fn ids_are_unique_across_cameras() {
         ast::Camera::new("b", config(), record()),
     ];
     let (commands, next_id) = program_to_vector(&program(cameras));
-    let got: Vec<_> = commands.iter().map(|c| (c.camera_id.as_str(), c.record_id)).collect();
+    let got: Vec<_> = commands
+        .iter()
+        .map(|c| (c.camera_id.as_str(), c.record_id))
+        .collect();
     assert_eq!(got, [("a", Some(0)), ("b", Some(1))]);
     assert_eq!(next_id, 2);
 }
@@ -178,7 +254,10 @@ fn compile_emits_offsets_and_the_next_id() {
 
 #[test]
 fn compile_of_nothing_only_closes_the_vector() {
-    assert_eq!(compile(vec![], 0), "    ];\n    let mut recording_id: u64 = 0;\n");
+    assert_eq!(
+        compile(vec![], 0),
+        "    ];\n    let mut recording_id: u64 = 0;\n"
+    );
 }
 
 #[test]
@@ -191,7 +270,11 @@ fn compile_escapes_strings() {
 // ---------------------------------------------------------------- run_compiler
 
 fn args(extra: &[&str]) -> Vec<String> {
-    ["bin", "compile"].iter().chain(extra).map(|s| s.to_string()).collect()
+    ["bin", "compile"]
+        .iter()
+        .chain(extra)
+        .map(|s| s.to_string())
+        .collect()
 }
 
 /// Fresh directory per call so tests can run in parallel.
@@ -227,12 +310,19 @@ fn run_compiler_writes_nothing_on_a_parse_error() {
 
 fn rustc(source: &Path, binary: &Path, test_harness: bool) {
     let mut cmd = process::Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()));
-    cmd.args(["--edition", "2021", "-A", "warnings"]).arg(source).arg("-o").arg(binary);
+    cmd.args(["--edition", "2021", "-A", "warnings"])
+        .arg(source)
+        .arg("-o")
+        .arg(binary);
     if test_harness {
         cmd.arg("--test");
     }
     let out = cmd.output().expect("could not run rustc");
-    assert!(out.status.success(), "generated code does not compile:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "generated code does not compile:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// Every AST variant must render to Rust that compiles.
@@ -240,21 +330,43 @@ fn rustc(source: &Path, binary: &Path, test_harness: bool) {
 fn every_variant_generates_compilable_code() {
     let record = ast::ContinuousAction::Record;
     let loops = vec![
-        ast::Loop::StaticEvery { action: ast::StaticAction::MicToggle, every: secs(1) },
+        ast::Loop::StaticEvery {
+            action: ast::StaticAction::MicToggle,
+            every: secs(1),
+        },
         ast::Loop::Continuous,
-        ast::Loop::ContinuousFor { action: record, duration: secs(1) },
-        ast::Loop::ActionEveryFor { action: RECORD, every: secs(1), duration: secs(1) },
+        ast::Loop::ContinuousFor {
+            action: record,
+            duration: secs(1),
+        },
+        ast::Loop::ActionEveryFor {
+            action: RECORD,
+            every: secs(1),
+            duration: secs(1),
+        },
     ];
     let mut functions = vec![
-        ast::Function::Wait(ast::Time { value: 1, unit: ast::TimeUnit::Hours }),
-        ast::Function::Wait(ast::Time { value: 1, unit: ast::TimeUnit::Minutes }),
+        ast::Function::Wait(ast::Time {
+            value: 1,
+            unit: ast::TimeUnit::Hours,
+        }),
+        ast::Function::Wait(ast::Time {
+            value: 1,
+            unit: ast::TimeUnit::Minutes,
+        }),
         ast::Function::Action(SNAPSHOT),
         ast::Function::Action(ast::Action::Static(ast::StaticAction::ToggleTimestamp)),
-        ast::Function::ScheduledAction { action: RECORD, at: ast::At::new(secs(1), "a\"b") },
+        ast::Function::ScheduledAction {
+            action: RECORD,
+            at: ast::At::new(secs(1), "a\"b"),
+        },
     ];
     for l in loops {
         functions.push(ast::Function::Loop(l.clone()));
-        functions.push(ast::Function::ScheduledLoop { loop_type: l, at: ast::At::new(secs(1), "x") });
+        functions.push(ast::Function::ScheduledLoop {
+            loop_type: l,
+            at: ast::At::new(secs(1), "x"),
+        });
     }
     let (mut commands, next_id) = run(functions.clone());
     // `compile` never emits some variants as a command's function; render them too.
@@ -265,7 +377,11 @@ fn every_variant_generates_compilable_code() {
     }
     let dir = scratch_dir();
     let source = dir.join("all.rs");
-    fs::write(&source, format!("{PREFIX}{}{SUFFIX}", compile(commands, next_id))).unwrap();
+    fs::write(
+        &source,
+        format!("{PREFIX}{}{SUFFIX}", compile(commands, next_id)),
+    )
+    .unwrap();
     rustc(&source, &dir.join("all"), false);
 }
 
@@ -275,12 +391,23 @@ fn generated_scheduler_logic() {
     let dir = scratch_dir();
     let source = dir.join("runtime.rs");
     let body = compile(vec![], 0);
-    fs::write(&source, format!("{PREFIX}{body}{SUFFIX}\n{}", include_str!("runtime_tests.rs"))).unwrap();
+    fs::write(
+        &source,
+        format!(
+            "{PREFIX}{body}{SUFFIX}\n{}",
+            include_str!("runtime_tests.rs")
+        ),
+    )
+    .unwrap();
     let binary = dir.join("runtime");
     rustc(&source, &binary, true);
 
     let out = process::Command::new(&binary).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
 }
 
 /// Compile, run, and read what a camera would receive over TCP. Takes about 1-2 s.
@@ -304,11 +431,18 @@ fn generated_program_sends_commands_end_to_end() {
     let (commands, next_id) = program_to_vector(&program(vec![camera]));
     let dir = scratch_dir();
     let source = dir.join("e2e.rs");
-    fs::write(&source, format!("{PREFIX}{}{SUFFIX}", compile(commands, next_id))).unwrap();
+    fs::write(
+        &source,
+        format!("{PREFIX}{}{SUFFIX}", compile(commands, next_id)),
+    )
+    .unwrap();
     let binary = dir.join("e2e");
     rustc(&source, &binary, false);
 
-    let mut child = process::Command::new(&binary).stdout(process::Stdio::piped()).spawn().unwrap();
+    let mut child = process::Command::new(&binary)
+        .stdout(process::Stdio::piped())
+        .spawn()
+        .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     let mut messages = Vec::new();
     while messages.len() < 3 {
@@ -336,10 +470,16 @@ fn generated_program_sends_commands_end_to_end() {
     }
     assert!(messages[0].contains("Static(Snapshot)") && messages[0].contains("is_stop=false"));
     assert!(messages[1].contains("Continuous(Record)") && messages[1].contains("is_stop=false"));
-    assert!(messages[2].contains("is_stop=true") && messages[2].trim_end().ends_with("record_id=1"));
+    assert!(
+        messages[2].contains("is_stop=true") && messages[2].trim_end().ends_with("record_id=1")
+    );
 
     let log = String::from_utf8(out.stdout).unwrap();
-    for expected in ["porch took snapshot", "porch started recording id: 1", "porch stopped recording id: 1"] {
+    for expected in [
+        "porch took snapshot",
+        "porch started recording id: 1",
+        "porch stopped recording id: 1",
+    ] {
         assert!(log.contains(expected), "missing {expected:?} in:\n{log}");
     }
 }

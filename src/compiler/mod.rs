@@ -2,27 +2,20 @@ use super::ast;
 use std::cmp::Ordering;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command as OtherCommand;
 
-#[cfg(test)] mod test;
+#[cfg(test)]
+mod test;
 
 const PREFIX: &str = r#"use std::cmp::Ordering;
-use std::env;
 use std::io::Write;
 use std::net::{TcpStream, ToSocketAddrs};
-use std::process::exit;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_PORT: u16 = 9000;
 const RECORDING_CLIP_SECONDS: u64 = 5 * 60;
 static START_TIME: OnceLock<u64> = OnceLock::new();
-
-// Return the current program running time in seconds
-fn program_time() -> u64 {
-    let start = START_TIME.get_or_init(current_time);
-
-    current_time() - start
-}
 
 fn program_start_time() -> u64 {
     let start = START_TIME.get_or_init(current_time);
@@ -966,6 +959,29 @@ pub fn run_compiler(args: Vec<String>) -> i32 {
     }
 
     println!("Wrote rust code to {}", output_path.display());
+    let mut binary_path = output_path.clone();
+
+    binary_path.set_extension(std::env::consts::EXE_SUFFIX.trim_start_matches('.'));
+
+    let status = OtherCommand::new("rustc")
+        .arg(&output_path)
+        .arg("-o")
+        .arg(&binary_path)
+        .status();
+
+    match status {
+        Ok(status) if status.success() => {
+            println!("Compiled binary: {}", binary_path.display());
+        }
+        Ok(status) => {
+            eprintln!("rustc failed with status: {status}");
+            return 1;
+        }
+        Err(error) => {
+            eprintln!("Failed to execute rustc: {error}");
+            return 1;
+        }
+    }
 
     0
 }
