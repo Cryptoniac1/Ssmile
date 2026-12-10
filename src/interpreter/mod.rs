@@ -421,29 +421,11 @@ impl SsmileInterpreter {
                 self.recording_id += 1;
                 self.insert_command(next_command);
             }
-            Some(ast::Loop::ContinuousFor { action, duration }) => {
-                let remaining = duration.to_seconds();
-                let clip_duration = remaining.min(RECORDING_CLIP_SECONDS);
-
+            Some(ast::Loop::ContinuousFor { duration, .. }) => {
                 let mut stop_command = command.clone();
-                stop_command.timestamp += clip_duration;
+                stop_command.timestamp += duration.to_seconds();
                 stop_command.is_stop = true;
                 self.insert_command(stop_command);
-
-                if remaining > RECORDING_CLIP_SECONDS {
-                    let mut next_command = command;
-                    next_command.timestamp += RECORDING_CLIP_SECONDS;
-                    next_command.record_id = Some(self.recording_id);
-                    self.recording_id += 1;
-                    next_command.loop_type = Some(ast::Loop::ContinuousFor {
-                        action,
-                        duration: ast::Time {
-                            value: remaining - RECORDING_CLIP_SECONDS,
-                            unit: ast::TimeUnit::Seconds,
-                        },
-                    });
-                    self.insert_command(next_command);
-                }
             }
             Some(ast::Loop::ActionEveryFor {
                 action,
@@ -451,29 +433,10 @@ impl SsmileInterpreter {
                 every,
             }) => match action {
                 ast::Action::Continuous(_) => {
-                    let remaining = duration.to_seconds();
-                    let clip_duration = remaining.min(RECORDING_CLIP_SECONDS);
-
                     let mut stop_command = command.clone();
-                    stop_command.timestamp += clip_duration;
+                    stop_command.timestamp += duration.to_seconds();
                     stop_command.is_stop = true;
                     self.insert_command(stop_command);
-
-                    if remaining > RECORDING_CLIP_SECONDS {
-                        let mut continuation = command.clone();
-                        continuation.timestamp += RECORDING_CLIP_SECONDS;
-                        continuation.record_id = Some(self.recording_id);
-                        self.recording_id += 1;
-                        continuation.loop_type = Some(ast::Loop::ContinuousFor {
-                            action: ast::ContinuousAction::Record,
-                            duration: ast::Time {
-                                value: remaining - RECORDING_CLIP_SECONDS,
-                                unit: ast::TimeUnit::Seconds,
-                            },
-                        });
-                        continuation.update_period = None;
-                        self.insert_command(continuation);
-                    }
 
                     if let Some(period) = update_period {
                         let mut next_command = command.clone();
@@ -647,7 +610,7 @@ mod tests {
     }
 
     #[test]
-    fn limited_recording_is_split_into_unique_five_minute_clips() {
+    fn limited_recording_runs_for_the_requested_duration() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = thread::spawn(move || {
@@ -669,26 +632,16 @@ mod tests {
             update_period: None,
             loop_type: Some(ast::Loop::ContinuousFor {
                 action: ast::ContinuousAction::Record,
-                duration: ast::Time::new(7, ast::TimeUnit::Minutes),
+                duration: ast::Time::new(6, ast::TimeUnit::Minutes),
             }),
             is_stop: false,
             record_id: Some(1),
         });
         server.join().unwrap();
 
-        assert_eq!(interpreter.current_commands.len(), 2);
+        assert_eq!(interpreter.current_commands.len(), 1);
         assert!(interpreter.current_commands[0].is_stop);
-        assert_eq!(interpreter.current_commands[0].timestamp, timestamp + 300);
+        assert_eq!(interpreter.current_commands[0].timestamp, timestamp + 360);
         assert_eq!(interpreter.current_commands[0].record_id, Some(1));
-        assert!(!interpreter.current_commands[1].is_stop);
-        assert_eq!(interpreter.current_commands[1].timestamp, timestamp + 300);
-        assert_eq!(interpreter.current_commands[1].record_id, Some(2));
-        assert_eq!(
-            interpreter.current_commands[1].loop_type,
-            Some(ast::Loop::ContinuousFor {
-                action: ast::ContinuousAction::Record,
-                duration: ast::Time::new(120, ast::TimeUnit::Seconds),
-            })
-        );
     }
 }

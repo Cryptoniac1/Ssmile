@@ -429,29 +429,11 @@ fn execute(command: Command, commands: &mut Vec<Command>, recording_id: &mut u64
             *recording_id += 1;
             insert_command(commands, next_command);
         }
-        Some(Loop::ContinuousFor { action, duration }) => {
-            let remaining = duration.to_seconds();
-            let clip_duration = remaining.min(RECORDING_CLIP_SECONDS);
-
+        Some(Loop::ContinuousFor { duration, .. }) => {
             let mut stop_command = command.clone();
-            stop_command.timestamp += clip_duration;
+            stop_command.timestamp += duration.to_seconds();
             stop_command.is_stop = true;
             insert_command(commands, stop_command);
-
-            if remaining > RECORDING_CLIP_SECONDS {
-                let mut next_command = command;
-                next_command.timestamp += RECORDING_CLIP_SECONDS;
-                next_command.record_id = Some(*recording_id);
-                *recording_id += 1;
-                next_command.loop_type = Some(Loop::ContinuousFor {
-                    action,
-                    duration: Time {
-                        value: remaining - RECORDING_CLIP_SECONDS,
-                        unit: TimeUnit::Seconds,
-                    },
-                });
-                insert_command(commands, next_command);
-            }
         }
         Some(Loop::ActionEveryFor {
             action,
@@ -459,29 +441,10 @@ fn execute(command: Command, commands: &mut Vec<Command>, recording_id: &mut u64
             every,
         }) => match action {
             Action::Continuous(_) => {
-                let remaining = duration.to_seconds();
-                let clip_duration = remaining.min(RECORDING_CLIP_SECONDS);
-
                 let mut stop_command = command.clone();
-                stop_command.timestamp += clip_duration;
+                stop_command.timestamp += duration.to_seconds();
                 stop_command.is_stop = true;
                 insert_command(commands, stop_command);
-
-                if remaining > RECORDING_CLIP_SECONDS {
-                    let mut continuation = command.clone();
-                    continuation.timestamp += RECORDING_CLIP_SECONDS;
-                    continuation.record_id = Some(*recording_id);
-                    *recording_id += 1;
-                    continuation.loop_type = Some(Loop::ContinuousFor {
-                        action: ContinuousAction::Record,
-                        duration: Time {
-                            value: remaining - RECORDING_CLIP_SECONDS,
-                            unit: TimeUnit::Seconds,
-                        },
-                    });
-                    continuation.update_period = None;
-                    insert_command(commands, continuation);
-                }
 
                 if let Some(period) = update_period {
                     let mut next_command = command.clone();
