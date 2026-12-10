@@ -207,3 +207,13 @@ rustc compiled_code.rs
 
 You should see the simulator once again spring to life and show what would
 happen on real cameras!
+
+# Examples
+
+We have various examples defined in examples/, feel free to mess with them and
+see how they work. *Note test-port specifies IP addresses and ports on a home
+network if you do not have the simulator running on those ports at those IP
+addresses it will fail.*
+
+If you want to run the simulator on a different port, currently the only way is
+modifying CHOSEN_PORT in simulator/mod.rs
