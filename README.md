@@ -179,7 +179,7 @@ a different computer if you would like to try running on a different IP than
 localhost. From within the root of this repository simply run:
 
 ```
-cargo run network simulator
+cargo run simulator network
 ```
 
 The computer should compile and start the simulator on port 9000.
